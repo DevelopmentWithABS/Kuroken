@@ -1,5 +1,0 @@
-air_kick4
-4th air kick
-
-Put 1.png, 2.png, 3.png ... in this folder.
-Until there are PNGs here, the game shows the normal jump / the ground move instead.
