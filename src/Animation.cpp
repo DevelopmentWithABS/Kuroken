@@ -1,0 +1,286 @@
+#include "Animation.h"
+#include "NaturalSort.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <utility>
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_GIF
+#include "stb_image.h"
+
+namespace {
+    // Size/feet of the visible (non-transparent) part of one frame.
+    struct FrameMetrics {
+        bool  valid = false;
+        float feetX = 0.f;     // middle between the feet
+        float bottom = 0.f;    // lowest drawn pixel (ground line)
+        float height = 0.f;    // height of the drawn body
+        float left = 0.f;      // leftmost drawn pixel
+        float right = 0.f;     // right edge of the rightmost drawn pixel
+    };
+
+    FrameMetrics measureFrame(const sf::Image& img) {
+        constexpr std::uint8_t kSolid = 16;                  // alpha above this counts as "drawn"
+        const unsigned w = img.getSize().x, h = img.getSize().y;
+        int minX = static_cast<int>(w), maxX = -1, minY = static_cast<int>(h), maxY = -1;
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x)
+                if (img.getPixel(sf::Vector2u(x, y)).a > kSolid) {
+                    minX = std::min(minX, static_cast<int>(x)); maxX = std::max(maxX, static_cast<int>(x));
+                    minY = std::min(minY, static_cast<int>(y)); maxY = std::max(maxY, static_cast<int>(y));
+                }
+        FrameMetrics m;
+        if (maxX < 0) return m;                              // empty frame
+
+        // "Feet" = the lowest quarter of the body (legs). Their left/right edges -> the middle.
+        const int bodyH = maxY - minY + 1;
+        const int band = std::max(2, static_cast<int>(std::lround(bodyH * 0.25f)));
+        int feetMin = static_cast<int>(w), feetMax = -1;
+        for (int y = std::max(minY, maxY - band + 1); y <= maxY; ++y)
+            for (int x = minX; x <= maxX; ++x)
+                if (img.getPixel(sf::Vector2u(static_cast<unsigned>(x), static_cast<unsigned>(y))).a > kSolid) {
+                    feetMin = std::min(feetMin, x); feetMax = std::max(feetMax, x);
+                }
+        m.valid = true;
+        m.feetX = (static_cast<float>(feetMin) + static_cast<float>(feetMax) + 1.f) * 0.5f;
+        m.bottom = static_cast<float>(maxY + 1);
+        m.height = static_cast<float>(bodyH);
+        m.left = static_cast<float>(minX);
+        m.right = static_cast<float>(maxX + 1);
+        return m;
+    }
+}
+
+Animation::Animation(bool loop, float defaultFrameTime)
+    : m_loop(loop), m_defaultFrameTime(defaultFrameTime) {}
+
+bool Animation::loadFromFolder(const std::string& folder, AnchorMode mode, bool perFrameGround) {
+    namespace fs = std::filesystem;
+    m_frames.clear();
+    m_durations.clear();
+    m_hasAnchor = false;
+    m_bodyHeight = 0.f;
+    m_bottoms.clear();
+    m_feetX.clear();
+    m_left.clear();
+    m_right.clear();
+    m_perFrameGround = perFrameGround;
+    m_anchorLast = false;
+    if (!fs::is_directory(folder)) return false;
+
+    std::vector<std::string> files;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".png") files.push_back(entry.path().filename().string());
+    }
+    std::sort(files.begin(), files.end(), naturalLess);
+
+    std::vector<FrameMetrics> metrics;
+    for (const std::string& name : files) {
+        sf::Image img;
+        if (!img.loadFromFile(folder + "/" + name)) continue;
+        sf::Texture tex;
+        if (!tex.loadFromImage(img)) continue;
+        metrics.push_back(measureFrame(img));
+        m_frames.push_back(std::move(tex));
+        m_durations.push_back(m_defaultFrameTime);
+    }
+
+    // One anchor for the whole animation (see AnchorMode in Animation.h)
+    std::vector<float> feet;
+    float ground = 0.f, heightSum = 0.f;
+    for (const FrameMetrics& m : metrics) {
+        if (!m.valid) continue;
+        feet.push_back(m.feetX);
+        ground = std::max(ground, m.bottom);       // lowest point of any frame = the floor
+        heightSum += m.height;
+    }
+    if (!feet.empty()) {
+        float x = feet.front();
+        if (mode == AnchorMode::Median) {
+            std::vector<float> sorted = feet;
+            std::sort(sorted.begin(), sorted.end());
+            const std::size_t n = sorted.size();
+            x = (n % 2) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) * 0.5f;
+        }
+        m_anchor = sf::Vector2f(x, ground);
+        for (const FrameMetrics& m : metrics) m_bottoms.push_back(m.valid ? m.bottom : ground);
+        for (const FrameMetrics& m : metrics) m_feetX.push_back(m.valid ? m.feetX : feet.front());
+        for (std::size_t i = 0; i < metrics.size(); ++i) {
+            const FrameMetrics& m = metrics[i];
+            m_left.push_back(m.valid ? m.left : m_feetX[i]);
+            m_right.push_back(m.valid ? m.right : m_feetX[i]);
+        }
+        m_bodyHeight = heightSum / static_cast<float>(feet.size());
+        m_hasAnchor = true;
+    }
+    reset();
+    return !m_frames.empty();
+}
+
+bool Animation::loadFromGif(const std::string& file) {
+    m_frames.clear();
+    m_durations.clear();
+    m_hasAnchor = false;
+    m_bodyHeight = 0.f;
+
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    std::vector<unsigned char> buffer((std::istreambuf_iterator<char>(in)),
+                                      std::istreambuf_iterator<char>());
+
+    int* delays = nullptr;
+    int w = 0, h = 0, count = 0, comp = 0;
+    unsigned char* data = stbi_load_gif_from_memory(buffer.data(), static_cast<int>(buffer.size()),
+                                                    &delays, &w, &h, &count, &comp, 4);
+    if (!data) return false;
+
+    for (int i = 0; i < count; ++i) {
+        sf::Image img(sf::Vector2u(static_cast<unsigned>(w), static_cast<unsigned>(h)),
+                      data + static_cast<std::size_t>(i) * w * h * 4);
+        sf::Texture tex;
+        if (!tex.loadFromImage(img)) break;
+        m_frames.push_back(std::move(tex));
+        const float d = (delays && delays[i] > 0) ? delays[i] / 1000.f : m_defaultFrameTime;
+        m_durations.push_back(std::max(d, 0.02f));
+    }
+    stbi_image_free(data);
+    if (delays) stbi_image_free(delays);
+
+    reset();
+    return !m_frames.empty();
+}
+
+void Animation::reset() {
+    m_timer = 0.f;
+    m_current = 0;
+    m_reverse = false;
+    m_finished = false;
+}
+
+void Animation::setTotalDuration(float seconds) {
+    if (m_frames.empty() || seconds <= 0.f) return;
+    const float each = seconds / static_cast<float>(m_frames.size());
+    std::fill(m_durations.begin(), m_durations.end(), each);
+}
+
+void Animation::setTotalDurationSlowTail(float seconds, float tailFraction, float slowdown) {
+    if (m_frames.empty() || seconds <= 0.f) return;
+    const std::size_t n = m_frames.size();
+    std::size_t tail = static_cast<std::size_t>(std::lround(static_cast<float>(n) * tailFraction));
+    tail = std::min(std::max<std::size_t>(tail, 2), n);
+    std::vector<float> w(n, 1.f);
+    for (std::size_t k = 1; k <= tail; ++k)       // last frame = full slowdown, ramping up towards it
+        w[n - tail + k - 1] = 1.f + (std::max(slowdown, 1.f) - 1.f) * static_cast<float>(k) / static_cast<float>(tail);
+    float sum = 0.f;
+    for (float x : w) sum += x;
+    for (std::size_t i = 0; i < n; ++i) m_durations[i] = seconds * w[i] / sum;
+}
+
+float Animation::frameProgress() const {
+    if (m_frames.empty()) return 0.f;
+    if (m_finished) return 1.f;
+    const float within = m_durations[m_current] > 0.f ? std::min(1.f, m_timer / m_durations[m_current]) : 0.f;
+    return (static_cast<float>(m_current) + within) / static_cast<float>(m_frames.size());
+}
+
+float Animation::totalDuration() const {
+    float total = 0.f;
+    for (float d : m_durations) total += d;
+    return total;
+}
+
+void Animation::restart(bool reversed) {
+    reset();
+    m_reverse = reversed;
+    m_anchorLast = reversed;
+}
+
+void Animation::setReversed(bool reversed) {
+    if (reversed == m_reverse) return;
+    m_reverse = reversed;
+    if (!m_frames.empty()) m_current = m_frames.size() - 1 - m_current;   // keep the same picture on screen
+}
+
+void Animation::update(float dt) {
+    if (m_frames.empty() || m_finished) return;
+    m_timer += dt;
+    while (m_timer >= m_durations[m_current]) {
+        m_timer -= m_durations[m_current];
+        if (m_current + 1 < m_frames.size()) ++m_current;
+        else if (m_loop) m_current = 0;
+        else { m_finished = true; break; }
+    }
+}
+
+void Animation::setFrame(std::size_t index) {
+    if (m_frames.empty()) return;
+    index = std::min(index, m_frames.size() - 1);
+    m_current = m_reverse ? m_frames.size() - 1 - index : index;
+    m_timer = 0.f;
+    m_finished = false;
+}
+
+std::size_t Animation::displayIndex() const {
+    if (m_frames.empty()) return 0;
+    return m_reverse ? m_frames.size() - 1 - m_current : m_current;
+}
+
+const sf::Texture* Animation::currentTexture() const {
+    if (m_frames.empty()) return nullptr;
+    return &m_frames[displayIndex()];
+}
+
+const sf::Texture* Animation::textureAtTime(float seconds) const {
+    if (m_frames.empty()) return nullptr;
+    const float total = totalDuration();
+    if (total <= 0.f) return &m_frames[0];
+    float t = std::fmod(seconds, total);
+    for (std::size_t i = 0; i < m_frames.size(); ++i) {
+        if (t < m_durations[i]) return &m_frames[i];
+        t -= m_durations[i];
+    }
+    return &m_frames.back();
+}
+
+float Animation::footShiftX() const {
+    if (!m_hasAnchor) return 0.f;
+    const std::size_t i = displayIndex();
+    if (i >= m_feetX.size()) return 0.f;
+    const float ref = (m_anchorLast && !m_feetX.empty()) ? m_feetX.back() : m_anchor.x;
+    return m_feetX[i] - ref;
+}
+
+float Animation::drawnLeft() const {
+    const std::size_t i = displayIndex();
+    return i < m_left.size() ? m_left[i] : 0.f;
+}
+
+float Animation::drawnRight() const {
+    const std::size_t i = displayIndex();
+    return i < m_right.size() ? m_right[i] : 0.f;
+}
+
+sf::Vector2f Animation::anchor() const {
+    if (m_hasAnchor) {
+        float y = m_anchor.y;
+        if (m_perFrameGround) {
+            const std::size_t i = displayIndex();
+            if (i < m_bottoms.size()) y = m_bottoms[i];
+        }
+        const float x = (m_anchorLast && !m_feetX.empty()) ? m_feetX.back() : m_anchor.x;
+        return sf::Vector2f(x, y);
+    }
+    const sf::Texture* t = currentTexture();      // unknown -> bottom centre of the picture
+    if (!t) return sf::Vector2f(0.f, 0.f);
+    return sf::Vector2f(static_cast<float>(t->getSize().x) / 2.f, static_cast<float>(t->getSize().y));
+}
