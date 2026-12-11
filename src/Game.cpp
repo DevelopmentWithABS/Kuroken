@@ -19,7 +19,6 @@ namespace {
         return r;
     }
 
-    // ---- VFX helpers ----
     float rnd(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng()); }
 
     sf::Color mixColor(sf::Color a, sf::Color b, float t) {
@@ -32,7 +31,6 @@ namespace {
         return c;
     }
 
-    // Flame colours of a character's fireball (core = hottest, outer = edge of the flame).
     struct FlameColors { sf::Color core, mid, outer; };
     FlameColors flameColors(const std::string& name) {
         std::string n = name;
@@ -51,7 +49,7 @@ Game::Game()
       m_bar2(sf::Vector2f(Config::WIN_W - 40.f - 520.f, 40.f), sf::Vector2f(520.f, 32.f), true) {
 
     m_window.setFramerateLimit(60);
-    Controls::get().load();                 // controls.cfg (keys / gamepad), defaults if there is none
+    Controls::get().load();               
 
     if (!loadFont())
         throw std::runtime_error("Could not load a font. Copy any .ttf file to assets/font.ttf");
@@ -82,13 +80,13 @@ bool Game::loadFont() {
     return false;
 }
 
-// ------------------------------------------------------------------ main loop
 
 void Game::run() {
     sf::Clock clock;
     while (m_window.isOpen()) {
         const float dt = std::min(clock.restart().asSeconds(), 0.05f);
         handleEvents();
+        if (!m_window.isOpen()) break;
         update(dt);
         render();
     }
@@ -97,15 +95,22 @@ void Game::run() {
 void Game::handleEvents() {
     while (const std::optional<sf::Event> event = m_window.pollEvent()) {
         if (event->is<sf::Event::Closed>()) m_window.close();
-        // every key press / release goes to InputState: the fight reads keys from there as well as by polling,
-        // so a quick tap between two frames is not lost
+
         if (const auto* up = event->getIf<sf::Event::KeyReleased>()) InputState::get().onReleased(up->code);
         if (event->is<sf::Event::FocusLost>()) InputState::get().clearAll();
         if (const auto* down = event->getIf<sf::Event::KeyPressed>()) InputState::get().onPressed(down->code);
+        if (m_state == GameState::Menu && !m_controlsScreen.isOpen()) {
+            if (const auto* mouse = event->getIf<sf::Event::MouseMoved>())
+                m_menu.handleMouse(m_window.mapPixelToCoords(mouse->position, m_window.getDefaultView()), false);
+            if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
+                if (mouse->button == sf::Mouse::Button::Left)
+                    m_menu.handleMouse(m_window.mapPixelToCoords(mouse->position, m_window.getDefaultView()), true);
+            }
+            if (m_menu.quitRequested()) { m_window.close(); continue; }
+        }
         const auto* key = event->getIf<sf::Event::KeyPressed>();
         if (!key) continue;
 
-        // F3 = controls screen (works in the menu and in a fight). While it is open it takes every key.
         if (key->code == sf::Keyboard::Key::F3) {
             m_controlsScreen.toggle();
             InputState::get().clearLatches();
@@ -139,7 +144,6 @@ void Game::handleEvents() {
     }
 }
 
-// ------------------------------------------------------------------ match flow
 
 void Game::createFighters(const MatchSetup& s) {
     m_vsCpu = s.vsCpu;
@@ -149,7 +153,6 @@ void Game::createFighters(const MatchSetup& s) {
     if (s.vsCpu) c2 = std::make_unique<CpuController>(s.cpuLevel);
     else         c2 = std::make_unique<HumanController>(1);
 
-    // true = the drawings face right. Use false for a character that faces left.
     m_p1 = std::make_unique<Fighter>(s.p1, std::make_unique<HumanController>(0), true);
     m_p2 = std::make_unique<Fighter>(s.p2, std::move(c2), true);
     m_p1->setPlaceholderColor(sf::Color(70, 120, 220));
@@ -189,7 +192,6 @@ void Game::startMatch() {
 }
 
 void Game::startRound() {
-    // Start in the middle of the stage, 40% of the screen width apart
     const float mid = m_worldW * 0.5f;
     m_p1->resetForRound(mid - Config::WIN_W * 0.20f, +1);
     m_p2->resetForRound(mid + Config::WIN_W * 0.20f, -1);
@@ -217,17 +219,16 @@ void Game::startRound() {
 }
 
 void Game::update(float dt) {
-    if (!m_window.hasFocus()) return;     // pause when the window is not active
-    if (m_controlsScreen.isOpen()) return; // F3 screen: the game waits
+    if (!m_window.hasFocus()) return;   
+    if (m_controlsScreen.isOpen()) return; 
     m_sound.update();
 
     if (m_state == GameState::Menu) { m_menu.update(dt); return; }
 
-    // effects keep running while the fight is frozen by a hit
     m_shake = std::max(0.f, m_shake - 60.f * dt);
     for (Spark& s : m_sparks) s.age += dt;
     m_sparks.erase(std::remove_if(m_sparks.begin(), m_sparks.end(), [](const Spark& s) { return s.age > 0.25f; }), m_sparks.end());
-    for (Particle& p : m_particles) {                     // particles move, slow down and fade
+    for (Particle& p : m_particles) {                  
         p.vel.y += p.gravity * dt;
         if (p.drag > 0.f) p.vel *= std::max(0.f, 1.f - p.drag * dt);
         p.pos += p.vel * dt;
@@ -237,17 +238,16 @@ void Game::update(float dt) {
     m_rings.erase(std::remove_if(m_rings.begin(), m_rings.end(), [](const Ring& r) { return r.age > r.maxAge; }), m_rings.end());
     m_particles.erase(std::remove_if(m_particles.begin(), m_particles.end(), [](const Particle& p) { return p.life <= 0.f; }), m_particles.end());
 
-    if (m_hitStop > 0.f) {                                 // hit-stop: freeze the whole fight for a moment
+    if (m_hitStop > 0.f) {                                 
         m_hitStop -= dt;
         const bool fighting = (m_state == GameState::Fighting);
-        m_p1->sampleInput(*m_p2, fighting);                // ...but keep listening: no key press is lost while frozen
+        m_p1->sampleInput(*m_p2, fighting);               
         m_p2->sampleInput(*m_p1, fighting);
         return;
     }
 
     m_stateTimer += dt;
 
-    // dust: landing from a jump, hitting the floor after a knockdown, running and sliding
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = (i == 0) ? *m_p1 : *m_p2;
         const bool air = f.y() < Config::GROUND_Y - 1.f;
@@ -270,7 +270,6 @@ void Game::update(float dt) {
         }
     }
 
-    // hit streak: runs out after a gap without hits; the power aura grows with every hit above the start value
     for (int i = 0; i < 2; ++i) {
         if (m_streak[i] > 0) {
             m_streakTimer[i] -= dt;
@@ -286,7 +285,7 @@ void Game::update(float dt) {
     }
     if (m_background) m_background->update(dt);
     const bool fighting = (m_state == GameState::Fighting);
-    if (!fighting) InputState::get().clearLatches();      // presses from the menu / round intro must not fire at the start
+    if (!fighting) InputState::get().clearLatches();     
 
     applyFighterBounds();
     m_p1->update(dt, *m_p2, fighting);
@@ -294,7 +293,6 @@ void Game::update(float dt) {
     separateFighters(dt);
     updateCamera(dt);
 
-    // a combo ends when the victim is no longer in hit-stun
     if (m_p2->state() != State::Hit) m_combo[0] = 0;
     if (m_p1->state() != State::Hit) m_combo[1] = 0;
 
@@ -310,7 +308,7 @@ void Game::update(float dt) {
         case GameState::Fighting:
             resolveAttacks();
             updateProjectiles(dt);
-            if (m_roundTime > 0.f) m_roundTimer -= dt;      // infinite time: the clock does not run
+            if (m_roundTime > 0.f) m_roundTimer -= dt;     
             if (m_p1->isDead() || m_p2->isDead() || (m_roundTime > 0.f && m_roundTimer <= 0.f)) finishRound();
             break;
 
@@ -334,12 +332,10 @@ void Game::update(float dt) {
     }
 }
 
-// ------------------------------------------------------------------ fighting
 
-// One hit lands: damage (reduced inside a combo), sound, spark, hit-stop, shake, combo counter.
 void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
                     const AttackData& attack, const sf::FloatRect& hitArea) {
-    const bool inCombo = (victim.state() == State::Hit);              // victim is still stunned from the last hit
+    const bool inCombo = (victim.state() == State::Hit);              
     int& combo = m_combo[attackerIndex];
     combo = inCombo ? combo + 1 : 1;
 
@@ -348,7 +344,6 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
     d.damage = std::max(1, static_cast<int>(std::lround(attack.damage * std::max(Config::COMBO_MIN_SCALE, 1.f - Config::COMBO_DAMAGE_STEP * steps))));
     d.hitStun = attack.hitStun * std::max(0.5f, 1.f - Config::COMBO_STUN_STEP * steps);
 
-    // Hit streak power: above STREAK_POWER_START hits every extra hit makes the attacker stronger
     const int nextStreak = m_streak[attackerIndex] + 1;
     const float power = std::min(Config::STREAK_POWER_MAX,
         1.f + Config::STREAK_POWER_STEP * static_cast<float>(std::max(0, nextStreak - Config::STREAK_POWER_START)));
@@ -368,9 +363,8 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
         spawnHitBurst(spark.pos, attacker.facing(), true, false);
     } else {
         const bool heavy = (attack.damage >= 12 || attack.knockdown);
-        // impact sound: the right one for the move that landed (fireball / kick / punch)
         const bool isFireball = (&attack == &Fighter::fireballAttack());
-        // light / medium / heavy depends on the move itself (not on the combo-reduced damage)
+
         const char* tier = (attack.damage >= 15 || attack.knockdown) ? "heavy" : (attack.damage >= 10 ? "medium" : "light");
         if (isFireball)                         m_sound.play("fireball_hit");
         else if (isKickState(attacker.state())) m_sound.play(std::string("kick_hit_") + tier);
@@ -379,25 +373,25 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
         m_shake = std::max(m_shake, victim.isDead() ? Config::SHAKE_KO : (heavy ? Config::SHAKE_HEAVY : Config::SHAKE_HIT));
         if (victim.isDead()) m_sound.play("ko");
         spawnHitBurst(spark.pos, attacker.facing(), false, heavy);
-        if (victim.isDead()) {                                      // KO: a second burst and a big shockwave
+        if (victim.isDead()) {                                      
             spawnHitBurst(spark.pos, attacker.facing(), false, true);
             Ring r; r.pos = spark.pos; r.maxAge = 0.55f; r.radius = 220.f; r.thickness = 14.f; r.color = sf::Color(255, 240, 180);
             m_rings.push_back(r);
             Ring flash; flash.pos = spark.pos; flash.maxAge = 0.22f; flash.radius = 110.f; flash.color = sf::Color(255, 255, 255); flash.filled = true;
             m_rings.push_back(flash);
         }
-        m_streak[attackerIndex] = nextStreak;                       // counts up while he keeps hitting
+        m_streak[attackerIndex] = nextStreak;                       
         m_streakTimer[attackerIndex] = Config::STREAK_GAP_TIME;
-        m_streak[1 - attackerIndex] = 0;                            // the one who got hit loses his own streak
+        m_streak[1 - attackerIndex] = 0;                            
         m_streakTimer[1 - attackerIndex] = 0.f;
-        if (nextStreak > Config::STREAK_POWER_START)                // power-up burst on every boosted hit
+        if (nextStreak > Config::STREAK_POWER_START)                
             spawnPowerParticles(attacker, nextStreak - Config::STREAK_POWER_START, 16);
     }
     m_sparks.push_back(spark);
 }
 
 void Game::resolveAttacks() {
-    // Check both attacks first, then apply -> trades are fair (no player advantage)
+
     const AttackData* a1 = m_p1->activeAttack();
     const AttackData* a2 = m_p2->activeAttack();
     const sf::FloatRect box1 = m_p1->attackBox();
@@ -410,12 +404,12 @@ void Game::resolveAttacks() {
 }
 
 void Game::updateProjectiles(float dt) {
-    // new fireballs
+
     Projectile spawn;
     if (m_p1->takeFireball(spawn)) { spawn.owner = 0; m_projectiles.push_back(spawn); spawnFireballCast(spawn, m_p1->name()); }
     if (m_p2->takeFireball(spawn)) { spawn.owner = 1; m_projectiles.push_back(spawn); spawnFireballCast(spawn, m_p2->name()); }
 
-    // tell each fighter whether an enemy fireball is coming at them (back key then blocks it)
+
     {
         bool threat[2] = {false, false};
         for (const Projectile& p : m_projectiles) {
@@ -447,23 +441,18 @@ void Game::updateProjectiles(float dt) {
 }
 
 void Game::updateCamera(float dt) {
-    // Like King of Fighters / Street Fighter: the screen follows the middle point of the two
-    // fighters, but never shows anything outside the stage.
-    // The camera is SMOOTHED (it eases towards the middle point instead of copying it every frame):
-    // when a fighter jumps / kicks over to the other side, or gets pushed, the middle point makes
-    // sudden jumps - copying them directly made the whole screen and the background flicker.
+
     const float mid = (m_p1->x() + m_p2->x()) * 0.5f;
     const float maxCam = std::max(0.f, m_worldW - Config::WIN_W);
     const float target = std::clamp(mid - Config::WIN_W * 0.5f, 0.f, maxCam);
-    if (dt < 0.f) m_camXf = target;                                    // new round / new stage: no sliding
+    if (dt < 0.f) m_camXf = target;                                    
     else          m_camXf += (target - m_camXf) * (1.f - std::exp(-Config::CAMERA_SMOOTHING * dt));
     m_camXf = std::clamp(m_camXf, 0.f, maxCam);
-    m_camX = std::round(m_camXf);                                      // whole pixels = no shimmer
+    m_camX = std::round(m_camXf);                                    
 }
 
 void Game::applyFighterBounds() {
-    // A fighter may go anywhere on the stage as long as he stays on the screen
-    // (so the fighters can never be further apart than one screen width).
+
     const float half = Config::BODY_WIDTH * 0.5f;
     const float lo = std::max(half, m_camX + half);
     const float hi = std::min(m_worldW - half, m_camX + Config::WIN_W - half);
@@ -474,8 +463,7 @@ void Game::applyFighterBounds() {
 void Game::separateFighters(float dt) {
     const float dx = m_p2->x() - m_p1->x();
 
-    // A crouch slide goes THROUGH the enemy: no pushing while it lasts. Keep m_sepSign on the side where the
-    // fighters really are, so when the slide ends inside the enemy they are pushed apart on the NEW side.
+
     if (m_p1->state() == State::CrouchSlide || m_p2->state() == State::CrouchSlide) {
         if (std::fabs(dx) > 1.f) m_sepSign = (dx > 0.f) ? 1.f : -1.f;
         m_cornerTime[0] = m_cornerTime[1] = 0.f;
@@ -485,15 +473,12 @@ void Game::separateFighters(float dt) {
     const bool sameHeight = std::fabs(m_p1->y() - m_p2->y()) < Config::FIGHTER_HEIGHT * 0.9f;
 
     if (!(std::fabs(dx) < minDist && sameHeight)) {
-        // Not touching (e.g. one is flying OVER the other): just remember who is on the left.
+  
         if (std::fabs(dx) > 1.f) m_sepSign = (dx > 0.f) ? 1.f : -1.f;
         m_cornerTime[0] = m_cornerTime[1] = 0.f;
         return;
     }
 
-    // Cornered: a fighter with his back at the wall, walking into the opponent, cannot move at all
-    // (forward is blocked by the opponent, back by the wall). If he keeps pushing forward for a moment,
-    // the two swap sides and he slips out.
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = (i == 0) ? *m_p1 : *m_p2;
         const int towardsOpponent = static_cast<int>((i == 0) ? m_sepSign : -m_sepSign);
@@ -505,18 +490,12 @@ void Game::separateFighters(float dt) {
         m_cornerTime[0] = m_cornerTime[1] = 0.f;
     }
 
-    // Touching. The push direction is the side they were on BEFORE touching (m_sepSign), not the sign of
-    // dx right now - otherwise it flips every frame when they cross each other and the fighters get
-    // thrown from one side to the other (this was the flicker). The push is also limited per frame,
-    // so nobody is teleported: they slide apart.
     const float sign = m_sepSign;
-    const float gap = dx * sign;                       // distance along the "correct" side (can be < 0)
+    const float gap = dx * sign;                       
     const float step = std::min(minDist - gap, Config::SEPARATION_SPEED * dt);
     m_p1->nudgeX(-sign * step * 0.5f);
     m_p2->nudgeX(sign * step * 0.5f);
 
-    // One of them may be pinned against the edge of the screen and could not move away:
-    // the other one then gets the rest of the push, so they never stay on top of each other.
     const float gapAfter = (m_p2->x() - m_p1->x()) * sign;
     const float rest = step - (gapAfter - gap);
     if (rest > 0.f) {
@@ -543,7 +522,7 @@ void Game::finishRound() {
     m_headline = timeUp ? "TIME UP" : "K.O.";
     if (winner) {
         (winner == m_p1.get() ? m_wins1 : m_wins2)++;
-        winner->declareWinner(timeUp);                 // time over -> separate win / lose animations
+        winner->declareWinner(timeUp);                 
         if (!loser->isDead()) { loser->loseOnTime(); m_sound.play("ko"); }
         m_sound.play("win");
         m_subline = winner->name() + " WINS THE ROUND";
@@ -556,7 +535,6 @@ void Game::finishRound() {
     m_stateTimer = 0.f;
 }
 
-// ------------------------------------------------------------------ drawing
 
 void Game::drawHud() {
     m_bar1.draw(m_window);
@@ -565,7 +543,6 @@ void Game::drawHud() {
     text(m_p1->name(), 22, 40.f, 88.f, sf::Color::White, Align::Left);
     text(m_p2->name() + (m_vsCpu ? " (CPU)" : ""), 22, Config::WIN_W - 40.f, 88.f, sf::Color::White, Align::Right);
 
-    // special bar (special punch / kick): only visible while it recharges
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = (i == 0) ? *m_p1 : *m_p2;
         if (f.specialReady()) continue;
@@ -589,10 +566,9 @@ void Game::drawHud() {
         const int secs = std::max(0, static_cast<int>(std::ceil(m_roundTimer)));
         text(std::to_string(secs), 44, Config::WIN_W / 2.f, 30.f, sf::Color::White);
     } else {
-        text("INF", 40, Config::WIN_W / 2.f, 32.f, sf::Color::White);      // infinite time
+        text("INF", 40, Config::WIN_W / 2.f, 32.f, sf::Color::White);      
     }
 
-    // health bars left (lives): every lost round empties one marker
     for (int i = 0; i < m_roundsToWin; ++i) {
         sf::CircleShape c(9.f);
         c.setOutlineColor(sf::Color::White);
@@ -607,7 +583,6 @@ void Game::drawHud() {
         m_window.draw(c);
     }
 
-    // combo counters
     for (int i = 0; i < 2; ++i) {
         if (m_streak[i] < 2) continue;
         const float alpha = std::min(1.f, m_streakTimer[i] / 0.4f);
@@ -615,14 +590,13 @@ void Game::drawHud() {
         const float x = (i == 0) ? 40.f : Config::WIN_W - 40.f;
         text(std::to_string(m_streak[i]) + " HITS!", 40, x, 160.f, col, i == 0 ? Align::Left : Align::Right);
         const int over = m_streak[i] - Config::STREAK_POWER_START;
-        if (over > 0) {                                            // power bonus
+        if (over > 0) {                                            
             const float power = std::min(Config::STREAK_POWER_MAX, 1.f + Config::STREAK_POWER_STEP * static_cast<float>(over));
             const std::string label = "POWER +" + std::to_string(static_cast<int>(std::lround((power - 1.f) * 100.f))) + "%";
             text(label, 26, x, 208.f, sf::Color(255, 120, 40, static_cast<std::uint8_t>(255 * alpha)), i == 0 ? Align::Left : Align::Right);
         }
     }
 
-    // control hints (two lines)
     const std::string p2keys = m_vsCpu ? "P2: CPU" : "P2: " + Controls::get().hint(1);
     text("P1: " + Controls::get().hint(0) + "        " + p2keys,
          14, Config::WIN_W / 2.f, Config::WIN_H - 44.f, sf::Color(205, 205, 205));
@@ -630,9 +604,9 @@ void Game::drawHud() {
          "F1 hitboxes   Tab stage   F2 key test   F3 controls   M mute   Esc menu",
          14, Config::WIN_W / 2.f, Config::WIN_H - 24.f, sf::Color(170, 170, 170));
 
-    if (m_inputDebug) {                                      // F2: which keys does the computer report right now?
+    if (m_inputDebug) {                                      
         using K = sf::Keyboard::Key;
-        auto seen = [](int player) {                          // the actions the game receives from this player right now
+        auto seen = [](int player) {                          
             std::string s;
             for (int a = 0; a < kActCount; ++a)
                 if (Controls::get().isDown(player, static_cast<Act>(a))) s += std::string(actLabel(a)) + "  ";
@@ -649,7 +623,6 @@ void Game::drawHud() {
     }
 }
 
-// Rising sparks around a fighter whose hit streak has made him stronger. More hits = more, hotter, bigger sparks.
 void Game::spawnPowerParticles(const Fighter& f, int level, int count) {
     std::uniform_real_distribution<float> u(0.f, 1.f);
     const float t = std::min(1.f, static_cast<float>(level) / static_cast<float>(Config::STREAK_FULL_AURA));
@@ -660,22 +633,18 @@ void Game::spawnPowerParticles(const Fighter& f, int level, int count) {
         p.vel = sf::Vector2f((u(rng()) - 0.5f) * 50.f, -(70.f + u(rng()) * 110.f + t * 90.f));
         p.maxLife = p.life = 0.45f + u(rng()) * 0.45f;
         p.size = 2.5f + u(rng()) * 3.f + t * 3.f;
-        // yellow at the start of the power-up -> deep orange / red at full power
         p.color = sf::Color(255, static_cast<std::uint8_t>(225.f - 150.f * t - 40.f * u(rng())),
                             static_cast<std::uint8_t>(70.f * (1.f - t)));
         m_particles.push_back(p);
     }
 }
 
-// ======================= VFX =======================
-
-// Sparks flying out of a punch / kick. Mostly forward (in the direction of the attack), some in every direction.
 void Game::spawnHitBurst(sf::Vector2f pos, int dir, bool blocked, bool heavy) {
     const int n = blocked ? 8 : (heavy ? 24 : 13);
     for (int i = 0; i < n && m_particles.size() < MAX_PARTICLES; ++i) {
         Particle p;
         p.pos = pos;
-        const float ang = (rnd(0.f, 1.f) < 0.7f) ? rnd(-1.0f, 1.0f) : rnd(0.f, 6.2832f);   // radians, 0 = forward
+        const float ang = (rnd(0.f, 1.f) < 0.7f) ? rnd(-1.0f, 1.0f) : rnd(0.f, 6.2832f);   
         const float speed = rnd(260.f, 680.f) * (heavy ? 1.3f : 1.f);
         p.vel = sf::Vector2f(std::cos(ang) * speed * static_cast<float>(dir), std::sin(ang) * speed);
         p.maxLife = p.life = rnd(0.16f, 0.38f);
@@ -687,7 +656,7 @@ void Game::spawnHitBurst(sf::Vector2f pos, int dir, bool blocked, bool heavy) {
                           : mixColor(sf::Color(255, 190, 70), sf::Color(255, 250, 200), rnd(0.f, 1.f));
         m_particles.push_back(p);
     }
-    if (!blocked) {                                           // a few glowing embers that float on
+    if (!blocked) {                                           
         for (int i = 0; i < (heavy ? 8 : 4) && m_particles.size() < MAX_PARTICLES; ++i) {
             Particle p;
             p.pos = pos;
@@ -702,7 +671,7 @@ void Game::spawnHitBurst(sf::Vector2f pos, int dir, bool blocked, bool heavy) {
     }
 }
 
-// The fireball leaves the hands: a flash ring and a spray of embers in the direction it flies.
+
 void Game::spawnFireballCast(const Projectile& pr, const std::string& name) {
     const FlameColors fc = flameColors(name);
     const float sc = pr.size / Config::FIREBALL_SIZE;
@@ -722,11 +691,10 @@ void Game::spawnFireballCast(const Projectile& pr, const std::string& name) {
         p.color = mixColor(fc.mid, fc.core, rnd(0.f, 1.f));
         m_particles.push_back(p);
     }
-    if (pr.y + pr.size * 0.5f >= Config::GROUND_Y - 2.f)       // rolling on the floor: kick up dust
+    if (pr.y + pr.size * 0.5f >= Config::GROUND_Y - 2.f)       
         spawnDust(pr.x - static_cast<float>(pr.facing) * pr.size * 0.3f, Config::GROUND_Y, -pr.facing, 5, 0.6f + 0.3f * sc);
 }
 
-// While the fireball flies: a tail of embers, and dust if it rolls on the floor.
 void Game::spawnFireballTrail(Projectile& pr, float dt, const std::string& name) {
     const FlameColors fc = flameColors(name);
     const float sc = pr.size / Config::FIREBALL_SIZE;
@@ -741,7 +709,7 @@ void Game::spawnFireballTrail(Projectile& pr, float dt, const std::string& name)
         p.vel = sf::Vector2f(-static_cast<float>(pr.facing) * rnd(20.f, 130.f), rnd(-140.f, 30.f));
         p.maxLife = p.life = rnd(0.25f, 0.6f);
         p.size = rnd(3.f, 7.f) * (0.5f + 0.5f * sc);
-        p.gravity = -120.f;                                    // hot embers rise
+        p.gravity = -120.f;                                  
         p.drag = 1.5f;
         p.color = mixColor(mixColor(fc.core, fc.mid, rnd(0.f, 1.f)), fc.outer, rnd(0.f, 0.5f));
         m_particles.push_back(p);
@@ -750,7 +718,7 @@ void Game::spawnFireballTrail(Projectile& pr, float dt, const std::string& name)
     }
 }
 
-// The fireball hits: flash, two shockwave rings, a ball of embers and some sparks.
+
 void Game::spawnFireballExplosion(sf::Vector2f pos, float size, const std::string& name) {
     const FlameColors fc = flameColors(name);
     const float sc = size / Config::FIREBALL_SIZE;
@@ -790,14 +758,13 @@ void Game::spawnFireballExplosion(sf::Vector2f pos, float size, const std::strin
         m_particles.push_back(p);
     }
     m_shake = std::max(m_shake, 6.f);
-    if (pos.y + size * 0.5f >= Config::GROUND_Y - 2.f)         // ground fireball: a cloud of dust too
+    if (pos.y + size * 0.5f >= Config::GROUND_Y - 2.f)         
     {
         spawnDust(pos.x, Config::GROUND_Y, +1, 5, 1.1f);
         spawnDust(pos.x, Config::GROUND_Y, -1, 5, 1.1f);
     }
 }
 
-// Dust puffs rolling away from a point on the floor. dir = which way they drift (+1 right, -1 left).
 void Game::spawnDust(float x, float y, int dir, int count, float strength) {
     for (int i = 0; i < count && m_particles.size() < MAX_PARTICLES; ++i) {
         Particle p;
@@ -823,7 +790,7 @@ void Game::drawParticles() {
         const float a = std::clamp(p.life / p.maxLife, 0.f, 1.f);
         const sf::Color col(p.color.r, p.color.g, p.color.b, static_cast<std::uint8_t>(255.f * a * p.maxAlpha));
         const sf::RenderStates& rs = p.additive ? add : normal;
-        if (p.streak) {                                         // spark: a short line along its flight direction
+        if (p.streak) {                                         
             const float speed = std::hypot(p.vel.x, p.vel.y);
             const float len = 4.f + speed * 0.05f;
             const float th = std::max(1.5f, p.size * 0.6f * (0.4f + 0.6f * a));
@@ -844,13 +811,13 @@ void Game::drawParticles() {
     }
 }
 
-// Shockwave rings (and filled flashes) that expand and fade.
+
 void Game::drawRings() {
     sf::RenderStates add;
     add.blendMode = sf::BlendAdd;
     for (const Ring& r : m_rings) {
         const float k = std::clamp(r.age / r.maxAge, 0.f, 1.f);
-        const float radius = r.radius * (1.f - (1.f - k) * (1.f - k));      // fast start, slow end
+        const float radius = r.radius * (1.f - (1.f - k) * (1.f - k));      
         const float fade = 1.f - k;
         sf::CircleShape c(radius, 40);
         c.setOrigin(sf::Vector2f(radius, radius));
@@ -872,7 +839,6 @@ void Game::drawProjectiles() {
         const Animation* art = owner.fireballArt();
         const sf::Texture* tex = art ? art->textureAtTime(p.time) : nullptr;
 
-        // glow: soft coloured halo behind the fireball (+ a light patch on the floor if it rolls on the ground)
         {
             const FlameColors fc = flameColors(owner.name());
             const float pulse = 0.92f + 0.08f * std::sin(p.time * 32.f);
@@ -904,7 +870,7 @@ void Game::drawProjectiles() {
             s.setScale(sf::Vector2f(sc * p.facing, sc));
             s.setPosition(sf::Vector2f(p.x, p.y));
             m_window.draw(s);
-        } else {                                                    // no art yet -> a glowing ball
+        } else {                                                    
             sf::CircleShape orb(p.size * 0.33f);
             orb.setOrigin(sf::Vector2f(orb.getRadius(), orb.getRadius()));
             orb.setPosition(sf::Vector2f(p.x, p.y));
@@ -959,8 +925,6 @@ void Game::render() {
         m_window.display();
         return;
     }
-
-    // World layer (background + fighters) is drawn through the camera (with a little shake after hits) ...
     sf::Vector2f shake(0.f, 0.f);
     if (m_shake > 0.f) {
         std::uniform_real_distribution<float> d(-m_shake, m_shake);
@@ -987,7 +951,6 @@ void Game::render() {
     drawParticles();
     drawRings();
 
-    // ... the HUD stays fixed on the screen
     m_window.setView(m_window.getDefaultView());
     drawHud();
 
@@ -1016,9 +979,6 @@ void Game::render() {
     m_window.display();
 }
 
-// ------------------------------------------------------------------ assets
-
-// Every folder in assets/characters (not starting with _ or .) that has an idle animation.
 void Game::scanCharacters() {
     namespace fs = std::filesystem;
     auto scan = [&](const std::string& dir) {
@@ -1034,11 +994,10 @@ void Game::scanCharacters() {
     };
     m_characters.clear();
     scan(Config::CHARACTERS_DIR);
-    scan(Config::SAMPLES_DIR);                // placeholder characters, only when there is nothing better
+    scan(Config::SAMPLES_DIR);               
     std::sort(m_characters.begin(), m_characters.end());
 }
 
-// A stage is a picture / GIF in assets/backgrounds, or a sub-folder of layer pictures (parallax).
 void Game::scanStages() {
     namespace fs = std::filesystem;
     struct Entry { std::string path, name; };
@@ -1057,7 +1016,7 @@ void Game::scanStages() {
         }
     };
     scan(Config::BACKGROUNDS_DIR);
-    if (found.empty()) scan(std::string(Config::SAMPLES_DIR) + "/backgrounds");   // sample stage
+    if (found.empty()) scan(std::string(Config::SAMPLES_DIR) + "/backgrounds");   
     std::sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) { return naturalLess(a.name, b.name); });
 
     m_stagePaths.clear();
@@ -1071,7 +1030,6 @@ void Game::scanStages() {
     }
 }
 
-// Only one background is kept in memory at a time (big GIFs use a lot of RAM).
 void Game::loadBackground(std::size_t index) {
     if (index >= m_stagePaths.size()) return;
     auto bg = std::make_unique<Background>();
@@ -1079,7 +1037,7 @@ void Game::loadBackground(std::size_t index) {
         m_background = std::move(bg);
         m_stageIndex = index;
         m_worldW = std::max(Config::WIN_W, m_background->worldWidth());
-        if (m_p1 && m_p2) {                    // switched while playing -> keep the fighters on the new stage
+        if (m_p1 && m_p2) {                    
             applyFighterBounds();
             updateCamera();
         }
