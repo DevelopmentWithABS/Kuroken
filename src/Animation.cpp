@@ -10,6 +10,7 @@
 #include <iterator>
 #include <utility>
 
+#define STB_IMAGE_STATIC            // keep these symbols private (static SFML has its own stb_image)
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_GIF
 #include "stb_image.h"
