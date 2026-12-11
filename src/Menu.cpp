@@ -32,6 +32,7 @@ void Menu::open(const std::vector<std::string>& characters, const std::vector<st
     m_characters = characters;
     m_stages = stages;
     m_previews.clear();
+    m_titleArtwork.load();
     for (const std::string& name : m_characters) {
         Animation anim(true, 0.12f);
         const std::string real = std::string(Config::CHARACTERS_DIR) + "/" + name + "/idle";
@@ -43,6 +44,7 @@ void Menu::open(const std::vector<std::string>& characters, const std::vector<st
 
 void Menu::goToTitle() {
     m_screen = Screen::Title;
+    m_titleArtwork.reset();
     m_quit = false;
     m_locked[0] = m_locked[1] = false;
 }
@@ -77,10 +79,38 @@ int Menu::defaultOpponent(int p1Index) const {
     return count > 1 ? (p1Index + 1) % count : p1Index;
 }
 
+void Menu::applyTitleResult(TitleArtwork::Result result) {
+    using R = TitleArtwork::Result;
+    switch (result) {
+        case R::None: return;
+        case R::Exit: m_quit = true; return;
+        case R::Easy:   m_setup.vsCpu = true; m_setup.cpuLevel = 1; break;
+        case R::Normal: m_setup.vsCpu = true; m_setup.cpuLevel = 2; break;
+        case R::Hard:   m_setup.vsCpu = true; m_setup.cpuLevel = 3; break;
+        case R::Versus: m_setup.vsCpu = false; m_setup.cpuLevel = 2; break;
+    }
+    toCharSelect();
+}
+
+void Menu::handleMouse(sf::Vector2f point, bool clicked) {
+    if (m_screen != Screen::Title || !m_titleArtwork.ready()) return;
+    bool changed = false;
+    if (!m_titleArtwork.hover(point, changed)) return;
+    if (changed) playSound("menu_move");
+    if (clicked) { playSound("menu_select"); applyTitleResult(m_titleArtwork.confirm()); }
+}
+
 bool Menu::handleKey(Key key) {
     const int count = static_cast<int>(m_characters.size());
 
     if (m_screen == Screen::Title) {
+        if (m_titleArtwork.ready()) {
+            if (isBack(key)) { playSound("menu_move"); applyTitleResult(m_titleArtwork.back()); }
+            else if (isUp(key)) { if (m_titleArtwork.move(-1)) playSound("menu_move"); }
+            else if (isDown(key)) { if (m_titleArtwork.move(1)) playSound("menu_move"); }
+            else if (isConfirm(key)) { playSound("menu_select"); applyTitleResult(m_titleArtwork.confirm()); }
+            return false;
+        }
         if (isBack(key)) { m_quit = true; return false; }
         if (isUp(key))   { m_titleCursor = (m_titleCursor + kTitleCount - 1) % kTitleCount; playSound("menu_move"); }
         if (isDown(key)) { m_titleCursor = (m_titleCursor + 1) % kTitleCount; playSound("menu_move"); }
@@ -99,7 +129,7 @@ bool Menu::handleKey(Key key) {
             playSound("menu_move");
             if (m_locked[1])      m_locked[1] = false;
             else if (m_locked[0]) m_locked[0] = false;
-            else                  m_screen = Screen::Title;
+            else                  goToTitle();
             return false;
         }
         // Player 1: A / D + F.  In a 1-player game the arrow keys and Enter work for P1 too.
@@ -188,10 +218,15 @@ bool Menu::handleKey(Key key) {
 
 void Menu::update(float dt) {
     m_time += dt;
+    if (m_screen == Screen::Title) m_titleArtwork.update(dt);
     for (auto& [name, anim] : m_previews) anim.update(dt);
 }
 
 void Menu::draw(sf::RenderTarget& t, const sf::Font& f) const {
+    if (m_screen == Screen::Title && m_titleArtwork.ready()) {
+        m_titleArtwork.draw(t);
+        return;
+    }
     // dark gradient background
     sf::RectangleShape top(sf::Vector2f(Config::WIN_W, Config::WIN_H * 0.5f));
     top.setFillColor(sf::Color(18, 18, 46));
