@@ -1,13 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
-project(TowerBash CXX)
+project(KUROKEN CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# SFML 3 (the code uses the SFML 3 API). Audio is needed for the sound effects and music.
+# Static SFML 3: everything gets linked INTO the exe, so no SFML / MinGW DLLs are needed.
+set(SFML_STATIC_LIBRARIES TRUE)
 find_package(SFML 3 COMPONENTS Graphics Window System Audio REQUIRED)
 
-add_executable(TowerBash
+add_executable(KUROKEN
     src/main.cpp
     src/Game.cpp
     src/Fighter.cpp
@@ -19,6 +20,9 @@ add_executable(TowerBash
     src/Menu.cpp
     src/SoundManager.cpp)
 
-target_link_libraries(TowerBash PRIVATE SFML::Graphics SFML::Window SFML::System SFML::Audio)
+target_link_libraries(KUROKEN PRIVATE SFML::Graphics SFML::Window SFML::System SFML::Audio)
 
-# Run the game from the project folder (the one that contains assets/).
+# MinGW only: also link the compiler runtime (libgcc, libstdc++, winpthread) statically.
+if(MINGW)
+    target_link_options(KUROKEN PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
