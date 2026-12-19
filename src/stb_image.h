@@ -7020,7 +7020,8 @@ static void *stbi__load_gif_main(stbi__context *s, int **delays, int *x, int *y,
             }
             memcpy( out + ((layers - 1) * stride), u, stride );
             if (layers >= 2) {
-               two_back = out - 2 * stride;
+               // GIF disposal 3 restores the canvas from two frames back.
+               two_back = out + (layers - 2) * stride;
             }
 
             if (delays) {
