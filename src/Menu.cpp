@@ -1,5 +1,6 @@
 #include "Menu.h"
 #include "Config.h"
+#include "FighterStyles.h"
 #include "SoundManager.h"
 #include "Text.h"
 #include <algorithm>
@@ -21,8 +22,58 @@ namespace {
     bool isBack(Key k)    { return k == Key::Escape || k == Key::Backspace; }
 
     const sf::Color kGold(255, 205, 40);
-    const sf::Color kP1(80, 150, 255);
-    const sf::Color kP2(255, 100, 80);
+    const sf::Color kP1(255, 193, 76);
+    const sf::Color kP2(255, 94, 105);
+    const sf::Color kMuted(207, 191, 181);
+    const sf::Color kEdge(128, 73, 47);
+    const sf::Color kPanel(17, 12, 17, 238);
+
+    void panel(sf::RenderTarget& t, float x, float y, float w, float h,
+               sf::Color fill, sf::Color edge, float border = 1.f) {
+        sf::RectangleShape r({w, h});
+        r.setPosition({x, y});
+        r.setFillColor(fill);
+        r.setOutlineColor(edge);
+        r.setOutlineThickness(border);
+        t.draw(r);
+    }
+    void heading(sf::RenderTarget& t, const sf::Font& f, const std::string& title,
+                 const std::string& caption) {
+        panel(t, 0.f, 0.f, Config::WIN_W, 3.f, kGold, kGold, 0.f);
+        panel(t, 0.f, 645.f, Config::WIN_W, 75.f, sf::Color(16, 9, 14, 245), kEdge, 0.f);
+        panel(t, 0.f, 645.f, Config::WIN_W, 1.f, kEdge, kEdge, 0.f);
+        drawText(t, f, title, 44, Config::WIN_W / 2.f, 15.f, kGold);
+        drawText(t, f, caption, 17, Config::WIN_W / 2.f, 76.f, kMuted);
+    }
+    void actionButton(sf::RenderTarget& t, const sf::Font& f, const std::string& text) {
+        panel(t, 505.f, 555.f, 270.f, 61.f, sf::Color(88, 17, 23), kGold, 2.f);
+        drawText(t, f, text, 27, Config::WIN_W / 2.f, 564.f, kGold);
+    }
+    void drawCover(sf::RenderTarget& t, const sf::Texture& texture,
+                   float x, float y, float w, float h) {
+        const auto size = texture.getSize();
+        if (!size.x || !size.y) return;
+        const float ratio = w / h;
+        int cw = static_cast<int>(size.x), ch = static_cast<int>(size.y);
+        if (static_cast<float>(cw) / ch > ratio) cw = std::max(1, static_cast<int>(ch * ratio));
+        else ch = std::max(1, static_cast<int>(cw / ratio));
+        sf::Sprite sprite(texture);
+        sprite.setTextureRect(sf::IntRect({(static_cast<int>(size.x) - cw) / 2,
+                                          (static_cast<int>(size.y) - ch) / 2}, {cw, ch}));
+        sprite.setScale({w / cw, h / ch});
+        sprite.setPosition({x, y});
+        t.draw(sprite);
+    }
+    void drawContain(sf::RenderTarget& t, const sf::Texture& texture,
+                     float x, float y, float w, float h) {
+        const auto size = texture.getSize();
+        if (!size.x || !size.y) return;
+        const float scale = std::min(w / size.x, h / size.y);
+        sf::Sprite sprite(texture);
+        sprite.setScale({scale, scale});
+        sprite.setPosition({x + (w - size.x * scale) / 2.f, y + (h - size.y * scale) / 2.f});
+        t.draw(sprite);
+    }
 }
 
 void Menu::playSound(const char* name) const { if (m_sound) m_sound->play(name); }
@@ -45,6 +96,7 @@ void Menu::open(const std::vector<std::string>& characters, const std::vector<st
         }
     }
     m_titleArtwork.load();
+    if (m_submenuBackdrop.loadFromFile("assets/menu/submenu.png")) m_submenuBackdrop.setSmooth(true);
     for (const std::string& name : m_characters) {
         Animation anim(true, 0.12f);
         const std::string real = std::string(Config::CHARACTERS_DIR) + "/" + name + "/idle";
@@ -192,7 +244,8 @@ bool Menu::handleMouse(sf::Vector2f point, bool clicked) {
             if (row >= 0) {
                 if (m_optCursor != row) playSound("menu_move");
                 m_optCursor = row;
-                if (clicked) handleKey(point.x < Config::WIN_W / 2.f ? Key::Left : Key::Right);
+                if (clicked && point.x >= 690.f)
+                    handleKey(point.x < 825.f ? Key::Left : Key::Right);
             }
         }
         if (clicked && point.y >= 555.f && point.y <= 620.f && point.x >= 490.f && point.x <= 790.f)
@@ -214,6 +267,7 @@ bool Menu::handleMouse(sf::Vector2f point, bool clicked) {
 
 bool Menu::handleKey(Key key) {
     const int count = static_cast<int>(m_characters.size());
+    if (m_screen == Screen::CharSelect && count == 0) return false;
 
     if (m_screen == Screen::Title) {
         if (m_titleArtwork.ready()) {
@@ -339,14 +393,14 @@ void Menu::draw(sf::RenderTarget& t, const sf::Font& f) const {
             drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, sf::Color(200, 200, 220));
         return;
     }
-    // dark gradient background
-    sf::RectangleShape top(sf::Vector2f(Config::WIN_W, Config::WIN_H * 0.5f));
-    top.setFillColor(sf::Color(18, 18, 46));
-    t.draw(top);
-    sf::RectangleShape bottom(sf::Vector2f(Config::WIN_W, Config::WIN_H * 0.5f));
-    bottom.setPosition(sf::Vector2f(0.f, Config::WIN_H * 0.5f));
-    bottom.setFillColor(sf::Color(46, 22, 30));
-    t.draw(bottom);
+    if (m_submenuBackdrop.getSize().x && m_submenuBackdrop.getSize().y) {
+        sf::Sprite bg(m_submenuBackdrop);
+        bg.setScale({Config::WIN_W / m_submenuBackdrop.getSize().x,
+                     Config::WIN_H / m_submenuBackdrop.getSize().y});
+        t.draw(bg);
+    } else {
+        panel(t, 0.f, 0.f, Config::WIN_W, Config::WIN_H, sf::Color(19, 10, 15), kEdge, 0.f);
+    }
 
     switch (m_screen) {
         case Screen::Title:       drawTitle(t, f); break;
@@ -370,123 +424,133 @@ void Menu::drawTitle(sf::RenderTarget& t, const sf::Font& f) const {
 }
 
 void Menu::drawCharSelect(sf::RenderTarget& t, const sf::Font& f) const {
-    const float cx = Config::WIN_W / 2.f;
-    sf::RectangleShape header({Config::WIN_W, 5.f});
-    header.setFillColor(kGold); t.draw(header);
-    drawText(t, f, "SELECT YOUR FIGHTER", 48, cx, 23.f, kGold);
-    drawText(t, f, m_setup.mode == PlayMode::Training ? "TRAINING  /  Choose a fighter and dummy" :
-                    m_setup.mode == PlayMode::Arcade ? "ARCADE  /  Choose your fighter" :
-                    "CHARACTER SELECT", 19, cx, 87.f, sf::Color(170, 180, 200));
-
+    const std::string caption = m_setup.mode == PlayMode::Training ? "TRAINING  /  FIGHTER ROSTER" :
+                                m_setup.mode == PlayMode::Arcade ? "ARCADE  /  FIGHTER ROSTER" : "FIGHTER ROSTER";
+    heading(t, f, "SELECT YOUR FIGHTER", caption);
     const int n = static_cast<int>(m_characters.size());
     const CardLayout layout(n);
-    const float cardW = layout.width;
-    const float cardH = 380.f;
-    const float top = 140.f;
-
+    const float top = 150.f, cardH = 350.f, cardW = layout.width;
     for (int i = 0; i < n; ++i) {
         const float x = layout.x(i);
-        sf::RectangleShape card(sf::Vector2f(cardW, cardH));
-        card.setPosition(sf::Vector2f(x, top));
-        card.setFillColor(sf::Color(24, 29, 49));
-        card.setOutlineColor(sf::Color(80, 80, 110));
-        card.setOutlineThickness(2.f);
-        t.draw(card);
-        sf::RectangleShape namePlate({cardW, 66.f});
-        namePlate.setPosition({x, top + cardH - 66.f});
-        namePlate.setFillColor(sf::Color(15, 20, 35)); t.draw(namePlate);
-
+        const FighterStyle* style = customFighterStyle(m_characters[i]);
+        const sf::Color accent = style ? sf::Color(style->red, style->green, style->blue) : kEdge;
+        panel(t, x, top, cardW, cardH, kPanel, kEdge, 1.f);
+        panel(t, x + 5.f, top + 5.f, cardW - 10.f, 3.f, accent, accent, 0.f);
+        panel(t, x + 1.f, top + cardH - 61.f, cardW - 2.f, 60.f,
+              sf::Color(42, 15, 22), kEdge, 0.f);
         auto it = m_previews.find(m_characters[i]);
         if (it != m_previews.end()) {
             if (const sf::Texture* tex = it->second.currentTexture()) {
-                sf::Sprite s(*tex);
-                s.setOrigin(it->second.anchor());
-                const float body = it->second.bodyHeight() > 0.f ? it->second.bodyHeight() : static_cast<float>(tex->getSize().y);
-                const float sc = 230.f / body;
-                s.setScale(sf::Vector2f(sc, sc));
-                s.setPosition(sf::Vector2f(x + cardW / 2.f, top + cardH - 80.f));
-                t.draw(s);
+                sf::Sprite sprite(*tex);
+                const sf::Vector2f anchor = it->second.anchor();
+                sprite.setOrigin(anchor);
+                const float body = std::max(1.f, it->second.bodyHeight());
+                const float extent = std::max(std::abs(it->second.drawnLeft() - anchor.x),
+                                              std::abs(it->second.drawnRight() - anchor.x));
+                const float scale = std::min(225.f / body, (cardW - 20.f) / std::max(1.f, 2.f * extent));
+                sprite.setScale({scale, scale});
+                sprite.setPosition({x + cardW / 2.f, top + cardH - 70.f});
+                t.draw(sprite);
             }
         }
-        drawText(t, f, m_characters[i], 30, x + cardW / 2.f, top + cardH - 62.f, sf::Color::White);
+        drawText(t, f, m_characters[i], n > 6 ? 21 : 26, x + cardW / 2.f, top + cardH - 56.f, sf::Color::White);
+        if (n <= 6)
+            drawText(t, f, style ? style->title : "Classic", 15, x + cardW / 2.f,
+                     top + cardH - 25.f, style ? accent : kMuted);
     }
-
-    // cursors (P1 drawn outside, P2 drawn inside, so they never hide each other)
     auto cursor = [&](int player, sf::Color col, float grow, const char* label) {
-        const int i = m_cursor[player];
-        const float x = layout.x(i);
-        sf::RectangleShape r(sf::Vector2f(cardW + grow * 2.f, cardH + grow * 2.f));
-        r.setPosition(sf::Vector2f(x - grow, top - grow));
-        r.setFillColor(sf::Color::Transparent);
-        r.setOutlineColor(m_locked[player] ? col : sf::Color(col.r, col.g, col.b, static_cast<std::uint8_t>(150 + 105 * std::sin(m_time * 8.f))));
-        r.setOutlineThickness(m_locked[player] ? 7.f : 4.f);
-        t.draw(r);
-        const float ly = player == 0 ? top - 38.f : top + cardH + 12.f;
-        drawText(t, f, std::string(label) + (m_locked[player] ? "  READY" : ""), 24, x + cardW / 2.f, ly, col);
+        if (n == 0 || m_cursor[player] < 0 || m_cursor[player] >= n) return;
+        const float x = layout.x(m_cursor[player]);
+        panel(t, x - grow, top - grow, cardW + grow * 2.f, cardH + grow * 2.f,
+              sf::Color::Transparent, col, m_locked[player] ? 4.f : 2.f);
+        drawText(t, f, std::string(label) + (m_locked[player] ? "  READY" : ""), 19,
+                 x + cardW / 2.f, player == 0 ? 116.f : 515.f, col);
     };
-    cursor(0, kP1, 6.f, "P1");
+    cursor(0, kP1, 4.f, "P1");
     if (m_setup.mode != PlayMode::Arcade)
-        cursor(1, kP2, 12.f, m_setup.mode == PlayMode::Training ? "DUMMY" : m_setup.vsCpu ? "CPU" : "P2");
-
+        cursor(1, kP2, 8.f, m_setup.mode == PlayMode::Training ? "DUMMY" : m_setup.vsCpu ? "CPU" : "P2");
+    const int active = m_locked[0] && m_setup.mode != PlayMode::Arcade ? 1 : 0;
+    if (n && m_cursor[active] >= 0 && m_cursor[active] < n) {
+        if (const auto* style = customFighterStyle(m_characters[m_cursor[active]])) {
+            panel(t, 230.f, 551.f, 820.f, 62.f, kPanel, kEdge, 1.f);
+            const std::string detail = std::string(style->combo) + "     /     POWER  " + style->power;
+            drawText(t, f, detail, 21, Config::WIN_W / 2.f, 566.f,
+                     sf::Color(style->red, style->green, style->blue));
+        }
+    }
     const std::string hint = m_setup.vsCpu
-        ? (m_locked[0] ? "Choose your OPPONENT:  A / D or LEFT / RIGHT      ENTER or F: lock in      ESC: back"
-                       : "A / D or LEFT / RIGHT: choose your fighter      ENTER or F: lock in      ESC: back")
-        : "P1:  A / D + F          P2:  LEFT / RIGHT + COMMA          ESC: back";
-    drawText(t, f, hint, 18, cx + 35.f, Config::WIN_H - 40.f, sf::Color(170, 170, 190));
-    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, sf::Color(200, 200, 220));
+        ? (m_locked[0] ? "Choose opponent  /  A D or LEFT RIGHT  /  ENTER or F: lock" :
+                         "A D or LEFT RIGHT: choose  /  ENTER or F: lock")
+        : "P1  A D + F     /     P2  LEFT RIGHT + COMMA";
+    drawText(t, f, hint, 18, Config::WIN_W / 2.f + 45.f, 665.f, kMuted);
+    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, kGold);
 }
 
 void Menu::drawOptions(sf::RenderTarget& t, const sf::Font& f) const {
     const float cx = Config::WIN_W / 2.f;
-    drawText(t, f, "MATCH OPTIONS", 56, cx, 40.f, kGold);
-    drawText(t, f, m_setup.p1 + "   VS   " + m_setup.p2 + (m_setup.vsCpu ? "  (CPU)" : ""), 30, cx, 130.f, sf::Color(200, 200, 220));
-
-    const std::string time = m_setup.roundTime <= 0.f ? "INFINITE" : std::to_string(static_cast<int>(m_setup.roundTime)) + " SEC";
-    const std::string rows[2] = {
-        "HEALTH BARS:   <   " + std::to_string(m_setup.roundsToWin) + "   >",
-        "ROUND TIME:   <   " + time + "   >"
-    };
+    heading(t, f, "MATCH OPTIONS", "SET THE RULES");
+    panel(t, 300.f, 125.f, 680.f, 73.f, kPanel, kEdge);
+    drawText(t, f, m_setup.p1 + "   VS   " + m_setup.p2 + (m_setup.vsCpu ? "  (CPU)" : ""),
+             27, cx, 140.f, sf::Color::White);
+    const std::string time = m_setup.roundTime <= 0.f ? "INFINITE" :
+                             std::to_string(static_cast<int>(m_setup.roundTime)) + " SEC";
+    const std::string labels[2] = {"HEALTH BARS", "ROUND TIME"};
+    const std::string values[2] = {std::to_string(m_setup.roundsToWin), time};
     for (int i = 0; i < 2; ++i) {
-        const bool sel = (i == m_optCursor);
-        drawText(t, f, rows[i], sel ? 52 : 44, cx, 260.f + i * 110.f, sel ? kGold : sf::Color(200, 200, 210));
+        const bool selected = i == m_optCursor;
+        const float y = 245.f + i * 110.f;
+        panel(t, 300.f, y, 680.f, 80.f, kPanel, selected ? kGold : kEdge, selected ? 2.f : 1.f);
+        panel(t, 300.f, y + 1.f, 5.f, 78.f, selected ? kGold : kEdge, kEdge, 0.f);
+        drawText(t, f, labels[i], 25, 330.f, y + 20.f, selected ? kGold : kMuted, Align::Left);
+        drawText(t, f, "<   " + values[i] + "   >", 27, 825.f, y + 19.f,
+                 selected ? kGold : sf::Color::White);
     }
-    drawText(t, f, "Each fighter has this many health bars: a round lost = one bar gone. 0 bars = match over.",
-             20, cx, 500.f, sf::Color(170, 170, 190));
-    drawText(t, f, "[ CONTINUE ]", 32, cx, 565.f, kGold);
-    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, sf::Color(200, 200, 220));
-    drawText(t, f, "UP / DOWN: choose row      LEFT / RIGHT: change      ENTER or F: next      ESC: back",
-             20, cx, Config::WIN_H - 40.f, sf::Color(170, 170, 190));
+    drawText(t, f, "A lost round removes one health bar. The match ends at zero.",
+             19, cx, 490.f, kMuted);
+    actionButton(t, f, "CONTINUE");
+    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, kGold);
+    drawText(t, f, "UP / DOWN: choose  /  LEFT / RIGHT: change  /  ENTER or F: next",
+             18, cx + 45.f, 665.f, kMuted);
 }
 
 void Menu::drawStageSelect(sf::RenderTarget& t, const sf::Font& f) const {
     const float cx = Config::WIN_W / 2.f;
-    drawText(t, f, "SELECT STAGE", 56, cx, 40.f, kGold);
-
-    const std::string name = (m_stageCursor == 0) ? "RANDOM" : m_stages[m_stageCursor - 1];
-    const sf::Texture* preview = nullptr;
-    if (auto it = m_stagePreviews.find(name); it != m_stagePreviews.end()) preview = &it->second;
-    if (preview && preview->getSize().x && preview->getSize().y) {
-        const auto size = preview->getSize();
-        sf::Sprite sprite(*preview);
-        const int cropHeight = std::min(static_cast<int>(size.y), static_cast<int>(size.x * 260.f / 600.f));
-        sprite.setTextureRect(sf::IntRect({0, static_cast<int>(size.y) - cropHeight},
-                                         {static_cast<int>(size.x), cropHeight}));
-        const float scale = 600.f / static_cast<float>(size.x);
-        sprite.setScale({scale, scale});
-        sprite.setPosition({cx - 300.f, 130.f});
-        t.draw(sprite);
-    } else {
-        sf::RectangleShape panel({600.f, 260.f});
-        panel.setPosition({cx - 300.f, 130.f});
-        panel.setFillColor(sf::Color(24, 29, 49));
-        panel.setOutlineColor(sf::Color(80, 80, 110)); panel.setOutlineThickness(2.f); t.draw(panel);
-        drawText(t, f, m_stageCursor == 0 ? "RANDOM STAGE" : "CLASSIC STAGE", 30, cx, 235.f, kGold);
+    heading(t, f, "SELECT STAGE", "ARENA SELECTION");
+    constexpr float x = 340.f, y = 125.f, w = 600.f, h = 300.f;
+    panel(t, x, y, w, h, kPanel, kEdge, 2.f);
+    if (m_stageCursor == 0) {
+        std::vector<const sf::Texture*> previews;
+        for (const auto& stage : m_stages) {
+            auto it = m_stagePreviews.find(stage);
+            if (it != m_stagePreviews.end()) previews.push_back(&it->second);
+        }
+        if (!previews.empty()) {
+            for (int tile = 0; tile < 4; ++tile) {
+                const float tx = x + (tile % 2) * (w / 2.f);
+                const float ty = y + (tile / 2) * (h / 2.f);
+                drawCover(t, *previews[static_cast<std::size_t>(tile) % previews.size()],
+                          tx + 2.f, ty + 2.f, w / 2.f - 4.f, h / 2.f - 4.f);
+            }
+        }
+        sf::CircleShape rim(47.f, 64);
+        rim.setPosition({cx - 47.f, y + h / 2.f - 47.f});
+        rim.setFillColor(kGold); t.draw(rim);
+        sf::CircleShape seal(43.f, 64);
+        seal.setPosition({cx - 43.f, y + h / 2.f - 43.f});
+        seal.setFillColor(sf::Color(43, 11, 18)); t.draw(seal);
+        drawText(t, f, "?", 65, cx, y + h / 2.f - 46.f, kGold);
+    } else if (m_stageCursor <= static_cast<int>(m_stages.size())) {
+        auto it = m_stagePreviews.find(m_stages[m_stageCursor - 1]);
+        if (it != m_stagePreviews.end()) drawContain(t, it->second, x + 3.f, y + 3.f, w - 6.f, h - 6.f);
+        else drawText(t, f, "PREVIEW UNAVAILABLE", 22, cx, y + 130.f, kMuted);
     }
-    drawText(t, f, "<     " + name + "     >", 40, cx, 420.f, sf::Color::White);
+    panel(t, x, y, w, h, sf::Color::Transparent, kGold, 2.f);
+    const std::string name = m_stageCursor == 0 ? "RANDOM" : m_stages[m_stageCursor - 1];
+    drawText(t, f, "<     " + name + "     >", 35, cx, 435.f, sf::Color::White);
     drawText(t, f, std::to_string(m_stageCursor + 1) + " / " + std::to_string(m_stages.size() + 1),
-             19, cx, 480.f, sf::Color(170, 170, 190));
-    drawText(t, f, "[ FIGHT ]", 36, cx, 555.f, kGold);
-    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, sf::Color(200, 200, 220));
-    drawText(t, f, "LEFT / RIGHT or A / D: choose      ENTER or F: fight      ESC: back",
-             20, cx, Config::WIN_H - 40.f, sf::Color(170, 170, 190));
+             18, cx, 486.f, kMuted);
+    actionButton(t, f, "FIGHT");
+    drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, kGold);
+    drawText(t, f, "LEFT / RIGHT or A / D: choose  /  ENTER or F: fight",
+             18, cx + 45.f, 665.f, kMuted);
 }
