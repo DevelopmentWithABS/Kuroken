@@ -51,7 +51,7 @@ void SoundManager::loadAll() {
     const std::string music = findFile("music");
     if (!music.empty() && m_music.openFromFile(music)) {
         m_music.setLooping(true);
-        m_music.setVolume(Config::MUSIC_VOLUME);
+        m_music.setVolume(m_musicVolume);
         m_hasMusic = true;
     }
     std::cout << "[sound] " << files << " files loaded (" << m_buffers.size() << " different sounds), music: "
@@ -66,7 +66,7 @@ void SoundManager::play(const std::string& name, float pitch) {
     const sf::SoundBuffer& buf = variants[variants.size() == 1 ? 0 : rng() % variants.size()];
     m_active.emplace_back(buf);
     m_active.back().setPitch(pitch);
-    m_active.back().setVolume(Config::SFX_VOLUME);
+    m_active.back().setVolume(m_effectVolume);
     m_active.back().play();
 }
 
@@ -76,6 +76,13 @@ void SoundManager::playMusic() {
 
 void SoundManager::update() {
     m_active.remove_if([](const sf::Sound& s) { return s.getStatus() == sf::SoundSource::Status::Stopped; });
+}
+
+void SoundManager::setVolumes(float music, float effects) {
+    m_musicVolume = std::clamp(music, 0.f, 100.f);
+    m_effectVolume = std::clamp(effects, 0.f, 100.f);
+    if (m_hasMusic) m_music.setVolume(m_musicVolume);
+    for (auto& sound : m_active) sound.setVolume(m_effectVolume);
 }
 
 void SoundManager::toggleMute() {
