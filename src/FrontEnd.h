@@ -40,7 +40,7 @@ public:
     }
     static void drawTitleButton(sf::RenderTarget& t, const sf::Font& f) {
         sf::RectangleShape r({310.f, 46.f});
-        r.setPosition({950.f, 666.f}); r.setFillColor(sf::Color(18, 24, 40, 235));
+        r.setPosition({950.f, 666.f}); r.setFillColor(sf::Color(35, 13, 20, 235));
         r.setOutlineColor(sf::Color(255, 194, 73)); r.setOutlineThickness(1.f); t.draw(r);
         drawText(t, f, "MODES & SETTINGS  /  F4", 19, 1105.f, 677.f, sf::Color(255, 209, 105));
     }
@@ -57,10 +57,10 @@ public:
         if (!open()) return;
         const sf::Color gold(255, 205, 89), white(235, 237, 245), muted(173, 182, 200);
         sf::RectangleShape shade({Config::WIN_W, Config::WIN_H});
-        shade.setFillColor(sf::Color(5, 8, 17, 195)); t.draw(shade);
+        shade.setFillColor(sf::Color(10, 5, 9, 195)); t.draw(shade);
         sf::RectangleShape panel({650.f, 515.f});
-        panel.setPosition({315.f, 102.f}); panel.setFillColor(sf::Color(20, 26, 42));
-        panel.setOutlineColor(sf::Color(76, 88, 112)); panel.setOutlineThickness(2.f); t.draw(panel);
+        panel.setPosition({315.f, 102.f}); panel.setFillColor(sf::Color(24, 13, 19));
+        panel.setOutlineColor(sf::Color(128, 73, 47)); panel.setOutlineThickness(2.f); t.draw(panel);
         sf::RectangleShape line({650.f, 3.f});
         line.setPosition({315.f, 102.f}); line.setFillColor(gold); t.draw(line);
         const char* title = page() == FrontPage::Modes ? "MODES & SETTINGS" :
@@ -97,7 +97,7 @@ public:
             const float y = 185.f + i * 57.f;
             if (i == selected()) {
                 sf::RectangleShape highlight({570.f, 51.f});
-                highlight.setPosition({355.f, y}); highlight.setFillColor(sf::Color(43, 49, 66));
+                highlight.setPosition({355.f, y}); highlight.setFillColor(sf::Color(75, 22, 29));
                 highlight.setOutlineColor(gold); highlight.setOutlineThickness(1.f); t.draw(highlight);
             }
             drawText(t, f, labels[i], 25, 640.f, y + 8.f, i == selected() ? gold : white);
