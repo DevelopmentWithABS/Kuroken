@@ -7,6 +7,8 @@
 #include "ControlsScreen.h"
 #include "Fighter.h"
 #include "HealthBar.h"
+#include "FrontEnd.h"
+#include "GameRules.h"
 #include "Menu.h"
 #include "Projectile.h"
 #include "SoundManager.h"
@@ -22,6 +24,16 @@ public:
 private:
     // ---- main loop ----
     void handleEvents();
+    void handleKey(sf::Keyboard::Key key);
+    void handleFrontKey(sf::Keyboard::Key key);
+    void handleFrontClick(sf::Vector2f point, bool clicked);
+    void pollPads(float dt);
+    void openPause();
+    void openFront(FrontPage page);
+    void applySettings();
+    void setDisplayMode();
+    void advanceMatch();
+    void drawMatchResults();
     void update(float dt);
     void render();
 
@@ -79,9 +91,21 @@ private:
     struct Ring { sf::Vector2f pos; float age = 0.f, maxAge = 0.35f, radius = 80.f, thickness = 8.f; sf::Color color; bool filled = false; };
 
     sf::RenderWindow m_window;
+    sf::View m_uiView{sf::Vector2f(Config::WIN_W / 2.f, Config::WIN_H / 2.f),
+                      sf::Vector2f(Config::WIN_W, Config::WIN_H)};
+    bool m_fullscreen = false;
     sf::Font m_font;
     SoundManager m_sound;
     Menu m_menu;
+    FrontEnd m_front;
+    GameSettings m_settings;
+    PadNavigation m_padNav[2];
+    MatchSetup m_activeSetup;
+    PlayMode m_mode = PlayMode::Standard;
+    std::vector<std::string> m_arcadeOpponents;
+    std::size_t m_arcadeStep = 0;
+    int m_hits[2] = {0, 0};
+    int m_blocks[2] = {0, 0};
     ControlsScreen m_controlsScreen;               // F3: rebind keys + key test
 
     std::vector<std::string> m_characters;      // folders in assets/characters
