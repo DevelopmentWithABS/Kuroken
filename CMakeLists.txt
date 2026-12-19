@@ -1,28 +1,36 @@
-cmake_minimum_required(VERSION 3.16)
-project(KUROKEN CXX)
+cmake_minimum_required(VERSION 3.20)
+project(KUROKEN VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Static SFML 3: everything gets linked INTO the exe, so no SFML / MinGW DLLs are needed.
-set(SFML_STATIC_LIBRARIES TRUE)
-find_package(SFML 3 COMPONENTS Graphics Window System Audio REQUIRED)
+option(KUROKEN_BUILD_GAME "Build the SFML game" ON)
+option(KUROKEN_STATIC_SFML "Link against static SFML libraries" ON)
 
-add_executable(KUROKEN
-    src/main.cpp
-    src/Game.cpp
-    src/Fighter.cpp
-    src/Animation.cpp
-    src/Background.cpp
-    src/HealthBar.cpp
-    src/HumanController.cpp
-    src/CpuController.cpp
-    src/Menu.cpp
-    src/SoundManager.cpp)
+if(MSVC AND VCPKG_TARGET_TRIPLET MATCHES "-static$")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
-target_link_libraries(KUROKEN PRIVATE SFML::Graphics SFML::Window SFML::System SFML::Audio)
+if(KUROKEN_BUILD_GAME)
+    set(SFML_STATIC_LIBRARIES ${KUROKEN_STATIC_SFML})
+    find_package(SFML 3.0 COMPONENTS Graphics Window System Audio REQUIRED)
+    add_executable(KUROKEN
+        src/main.cpp src/Game.cpp src/Fighter.cpp src/Animation.cpp
+        src/Background.cpp src/HealthBar.cpp src/HumanController.cpp
+        src/CpuController.cpp src/Menu.cpp src/SoundManager.cpp)
+    target_link_libraries(KUROKEN PRIVATE SFML::Graphics SFML::Window SFML::System SFML::Audio)
+    if(MINGW AND KUROKEN_STATIC_SFML)
+        target_link_options(KUROKEN PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
 
-# MinGW only: also link the compiler runtime (libgcc, libstdc++, winpthread) statically.
-if(MINGW)
-    target_link_options(KUROKEN PRIVATE -static -static-libgcc -static-libstdc++)
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(kuroken_rules_tests tests/GameRulesTests.cpp)
+    target_include_directories(kuroken_rules_tests PRIVATE src)
+    add_test(NAME game_rules COMMAND kuroken_rules_tests)
+    add_executable(kuroken_gif_tests tests/GifDecodeTests.cpp)
+    target_include_directories(kuroken_gif_tests PRIVATE src)
+    add_test(NAME arena_gifs COMMAND kuroken_gif_tests "${CMAKE_CURRENT_SOURCE_DIR}/assets/backgrounds")
 endif()
