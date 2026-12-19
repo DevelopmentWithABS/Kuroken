@@ -37,6 +37,9 @@ namespace {
     FlameColors flameColors(const std::string& name) {
         std::string n = name;
         for (char& c : n) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (n == "AKARI") return {sf::Color(255, 250, 205), sf::Color(255, 172, 42), sf::Color(221, 51, 20)};
+        if (n == "SHION") return {sf::Color(239, 229, 255), sf::Color(167, 99, 255), sf::Color(73, 55, 210)};
+        if (n == "RAIZO") return {sf::Color(211, 255, 247), sf::Color(53, 220, 207), sf::Color(20, 133, 139)};
         if (n == "IORI") return { sf::Color(255, 225, 255), sf::Color(200, 90, 255), sf::Color(110, 30, 210) };   // purple flames
         return { sf::Color(255, 250, 205), sf::Color(255, 170, 40), sf::Color(225, 60, 20) };                    // orange flames
     }
@@ -621,8 +624,7 @@ void Game::updateProjectiles(float dt) {
     }
 
     for (Projectile& p : m_projectiles) {
-        p.x += p.vx * dt;
-        p.time += dt;
+        p.advance(dt);
         Fighter& owner = (p.owner == 0) ? *m_p1 : *m_p2;
         Fighter& victim = (p.owner == 0) ? *m_p2 : *m_p1;
         spawnFireballTrail(p, dt, owner.name());
