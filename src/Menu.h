@@ -54,6 +54,7 @@ private:
     void drawStageSelect(sf::RenderTarget& t, const sf::Font& f) const;
 
     TitleArtwork m_titleArtwork;
+    sf::Texture m_submenuBackdrop;
     SoundManager* m_sound = nullptr;
     Screen m_screen = Screen::Title;
     MatchSetup m_setup;
