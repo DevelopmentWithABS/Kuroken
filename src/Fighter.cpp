@@ -77,6 +77,7 @@ Fighter::Fighter(std::string characterName,
                  std::unique_ptr<Controller> controller, bool spriteFacesRight)
     : m_name(characterName),
       m_folder(std::string(Config::CHARACTERS_DIR) + "/" + characterName),
+      m_style(customFighterStyle(characterName)),
       m_controller(std::move(controller)),
       m_spriteFacesRight(spriteFacesRight) {}
 
@@ -160,6 +161,28 @@ const AttackData& Fighter::crouchAttackFor(State s) {
         case State::StrongKick:  return fwdKick;
         default:                 return punch;
     }
+}
+
+// New fighters have their own timing, reach and strength. Legacy fighters keep
+// the original attack data, including its address and two-hit references.
+const AttackData& Fighter::moveData() const {
+    const AttackData& base = m_airMove ? airAttackFor(m_state)
+                           : (m_crouchMove ? crouchAttackFor(m_state) : attackFor(m_state));
+    if (!m_style) return base;
+    auto tune = [&](AttackData a) {
+        a.damage = std::max(1, static_cast<int>(std::lround(a.damage * m_style->damage)));
+        a.duration *= isKickState(m_state) ? m_style->kickTime : m_style->punchTime;
+        a.reach *= m_style->reach;
+        a.knockback *= m_style->damage;
+        return a;
+    };
+    m_tunedMove = tune(base);
+    if (base.second) {
+        m_tunedSecond = tune(*base.second);
+        m_tunedSecond.second = nullptr;
+        m_tunedMove.second = &m_tunedSecond;
+    }
+    return m_tunedMove;
 }
 
 const AttackData& Fighter::fireballAttack() {
@@ -446,7 +469,7 @@ void Fighter::startFireball() {
     setState(State::Special, true);
     clearBuffer();
     m_vx = 0.f;
-    m_fireballCd = Config::FIREBALL_COOLDOWN;
+    m_fireballCd = Config::FIREBALL_COOLDOWN * (m_style ? m_style->projectileCooldown : 1.f);
     m_fireballSpawned = false;
 }
 
@@ -458,11 +481,11 @@ void Fighter::tryAirMove(const Input& in) {
 
     if (in.punch || in.special1 || in.special2) {
         static const State punches[4] = {State::Punch, State::Punch2, State::Punch3, State::Punch4};
-        startAttack(punches[m_punchIdx], MoveVariant::Air);
+        startAttack(punches[punchStep()], MoveVariant::Air);
         m_punchIdx = (m_punchIdx + 1) % 4;
     } else if (in.kick) {
         static const State kicks[4] = {State::Kick, State::Kick2, State::Kick3, State::Kick4};
-        startAttack(kicks[m_kickIdx], MoveVariant::Air);
+        startAttack(kicks[kickStep()], MoveVariant::Air);
         m_kickIdx = (m_kickIdx + 1) % 4;
     }
 }
@@ -565,7 +588,14 @@ bool Fighter::takeFireball(Projectile& out) {
     std::string upperName = m_name;
     for (char& c : upperName) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 
-    if (upperName == "IORI" || upperName == "KYO")
+    if (m_style) {
+        out.size = Config::FIREBALL_SIZE * m_style->projectileSize;
+        out.y = m_style->projectileHeight < 0.f
+            ? Config::GROUND_Y - out.size * 0.5f
+            : m_y - Config::FIGHTER_HEIGHT * m_style->projectileHeight;
+        out.x += m_facing * std::max(0.f, out.size - Config::FIREBALL_SIZE) * 0.5f;
+    }
+    else if (upperName == "IORI" || upperName == "KYO")
     {
         // IORI and KYO: the fireball rolls along the floor - jump over it.
         const float sizeMul = 3.f;                                  // 3x the original fireball size (IORI and KYO)
@@ -578,8 +608,10 @@ bool Fighter::takeFireball(Projectile& out) {
         out.size = Config::FIREBALL_SIZE;
         out.y = m_y - Config::FIGHTER_HEIGHT * 0.7f;               // others: chest/head height, crouching ducks it, jumping clears it
     }
-    out.vx = m_facing * Config::FIREBALL_SPEED;
+    out.vx = m_facing * Config::FIREBALL_SPEED * (m_style ? m_style->projectileSpeed : 1.f);
     out.facing = m_facing;
+    out.baseY = out.y;
+    out.waveAmplitude = m_style ? m_style->waveAmplitude : 0.f;
     out.time = 0.f;
     out.alive = true;
     return true;
@@ -660,19 +692,19 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
                     startAttack(State::StrongPunch);
                 } else if (in.punch || in.special1 || in.special2) {   // special on cooldown -> plain punch
                     static const State punches[4] = {State::Punch, State::Punch2, State::Punch3, State::Punch4};
-                    startAttack(punches[m_punchIdx]);                       // punch 1, 2, 3, 4, 1 ...
+                    startAttack(punches[punchStep()]);                       // punch 1, 2, 3, 4, 1 ...
                     m_punchIdx = (m_punchIdx + 1) % 4;
                 } else if (in.kick && holdingForward) {                 // forward + kick = strong kick
                     startAttack(State::StrongKick);
                 } else if (in.kick) {
                     static const State kicks[4] = {State::Kick, State::Kick2, State::Kick3, State::Kick4};
-                    startAttack(kicks[m_kickIdx]);                          // kick 1, 2, 3, 4, 1 ...
+                    startAttack(kicks[kickStep()]);                          // kick 1, 2, 3, 4, 1 ...
                     m_kickIdx = (m_kickIdx + 1) % 4;
                 } else if (in.jump && !in.down && !crouchLocked) {                       // crouch has priority: no jump while down is held
                     m_jumpDir = (dir == 0) ? 0 : (dir == m_facing ? 1 : -1);   // picks jump / jump_forward / jump_back art
                     setState(State::Jump);
                     m_vy = Config::JUMP_SPEED;
-                    m_vx = dir * Config::JUMP_VX;
+                    m_vx = dir * Config::JUMP_VX * (m_style ? m_style->movement : 1.f);
                     clearBuffer();
                     sfx("jump");
                 } else if (in.down || crouchLocked) {
@@ -695,11 +727,11 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
                     if (forward && in.run) {
                         setState(State::Run);
                         m_walkBackward = false;
-                        m_vx = dir * Config::RUN_SPEED;
+                        m_vx = dir * Config::RUN_SPEED * (m_style ? m_style->movement : 1.f);
                     } else {
                         setState(State::Walk);
                         m_walkBackward = !forward;     // walking backwards = walk frames in reverse
-                        m_vx = dir * Config::WALK_SPEED;
+                        m_vx = dir * Config::WALK_SPEED * (m_style ? m_style->movement : 1.f);
                     }
                 } else {
                     setState(State::Idle);
