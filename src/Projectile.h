@@ -1,5 +1,6 @@
 #pragma once
 #include <SFML/Graphics.hpp>
+#include <cmath>
 #include "Config.h"
 
 // A fireball flying across the stage. Plain data: Game moves it and checks hits.
@@ -11,7 +12,14 @@ struct Projectile {
     float time = 0.f;         // age, drives the animation
     float emit = 0.f;         // trail particle spawn accumulator (VFX)
     bool  alive = true;
+    float baseY = 0.f, waveAmplitude = 0.f;
     float size = Config::FIREBALL_SIZE;   // on-screen height of the fireball (IORI's is bigger)
+
+    void advance(float dt) {
+        x += vx * dt;
+        time += dt;
+        y = baseY + waveAmplitude * std::sin(time * 9.f);
+    }
 
     sf::FloatRect box() const {
         const float s = size * 0.7f;
