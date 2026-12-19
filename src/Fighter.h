@@ -5,6 +5,7 @@
 #include <string>
 #include "Animation.h"
 #include "Config.h"
+#include "FighterStyles.h"
 #include "Controller.h"
 #include "Projectile.h"
 
@@ -104,9 +105,9 @@ private:
     static const AttackData& attackFor(State s);      // ground version of an attack
     static const AttackData& airAttackFor(State s);   // the 4 punches / kicks performed in the air
     static const AttackData& crouchAttackFor(State s);   // crouching punch / kick (+ with forward held)
-    const AttackData& moveData() const {
-        return m_airMove ? airAttackFor(m_state) : (m_crouchMove ? crouchAttackFor(m_state) : attackFor(m_state));
-    }
+    const AttackData& moveData() const;
+    std::size_t punchStep() const { return m_style ? m_style->punchOrder[m_punchIdx] : m_punchIdx; }
+    std::size_t kickStep() const { return m_style ? m_style->kickOrder[m_kickIdx] : m_kickIdx; }
     float attackProgress() const;          // 0..1 through the attack: counted in frames for special punch / kick
     const AttackData& hitData() const;     // the hit of the current attack that is (or will be) active
     void setState(State s, bool restart = false, MoveVariant v = MoveVariant::None);   // v: air / crouch version of the move
@@ -133,6 +134,8 @@ private:
 
     std::string m_name;
     std::string m_folder;
+    const FighterStyle* m_style = nullptr;
+    mutable AttackData m_tunedMove{}, m_tunedSecond{};
     std::unique_ptr<Controller> m_controller;
     bool m_spriteFacesRight;
     SoundManager* m_sound = nullptr;
