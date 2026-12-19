@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "CpuController.h"
 #include "HumanController.h"
+#include "IdleController.h"
 #include "InputState.h"
 #include "Utils.h"
 #include "NaturalSort.h"
@@ -49,6 +50,9 @@ Game::Game()
       m_bar2(sf::Vector2f(Config::WIN_W - 40.f - 520.f, 40.f), sf::Vector2f(520.f, 32.f), true) {
 
     m_window.setFramerateLimit(60);
+    m_window.setKeyRepeatEnabled(false);
+    m_settings.load("settings.cfg");
+    setDisplayMode();
     Controls::get().load();               
 
     if (!loadFont())
@@ -61,9 +65,10 @@ Game::Game()
     scanStages();
 
     m_sound.loadAll();
+    applySettings();
     m_sound.playMusic();
     m_menu.setSound(&m_sound);
-    m_menu.open(m_characters, m_stageNames);
+    m_menu.open(m_characters, m_stageNames, m_stagePaths);
     m_state = GameState::Menu;
 }
 
@@ -94,53 +99,218 @@ void Game::run() {
 
 void Game::handleEvents() {
     while (const std::optional<sf::Event> event = m_window.pollEvent()) {
-        if (event->is<sf::Event::Closed>()) m_window.close();
-
+        if (event->is<sf::Event::Closed>()) { m_window.close(); continue; }
         if (const auto* up = event->getIf<sf::Event::KeyReleased>()) InputState::get().onReleased(up->code);
-        if (event->is<sf::Event::FocusLost>()) InputState::get().clearAll();
-        if (const auto* down = event->getIf<sf::Event::KeyPressed>()) InputState::get().onPressed(down->code);
-        if (m_state == GameState::Menu && !m_controlsScreen.isOpen()) {
-            if (const auto* mouse = event->getIf<sf::Event::MouseMoved>())
-                m_menu.handleMouse(m_window.mapPixelToCoords(mouse->position, m_window.getDefaultView()), false);
-            if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
-                if (mouse->button == sf::Mouse::Button::Left)
-                    m_menu.handleMouse(m_window.mapPixelToCoords(mouse->position, m_window.getDefaultView()), true);
-            }
-            if (m_menu.quitRequested()) { m_window.close(); continue; }
+        if (event->is<sf::Event::FocusLost>()) {
+            InputState::get().clearAll();
+            m_padNav[0] = PadNavigation{}; m_padNav[1] = PadNavigation{};
+            if (m_state == GameState::Fighting && !m_front.open() && !m_controlsScreen.isOpen()) openPause();
         }
-        const auto* key = event->getIf<sf::Event::KeyPressed>();
-        if (!key) continue;
-
-        if (key->code == sf::Keyboard::Key::F3) {
-            m_controlsScreen.toggle();
-            InputState::get().clearLatches();
+        if (const auto* down = event->getIf<sf::Event::KeyPressed>()) {
+            InputState::get().onPressed(down->code);
+            handleKey(down->code);
             continue;
         }
-        if (m_controlsScreen.isOpen()) {
-            m_controlsScreen.handleKey(key->code);
-            InputState::get().clearLatches();
-            continue;
+        if (m_controlsScreen.isOpen()) continue;
+        if (const auto* mouse = event->getIf<sf::Event::MouseMoved>()) {
+            const auto point = m_window.mapPixelToCoords(mouse->position, m_uiView);
+            if (m_front.open()) handleFrontClick(point, false);
+            else if (m_state == GameState::Menu) m_menu.handleMouse(point, false);
         }
+        if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
+            if (mouse->button != sf::Mouse::Button::Left) continue;
+            const auto point = m_window.mapPixelToCoords(mouse->position, m_uiView);
+            if (m_front.open()) handleFrontClick(point, true);
+            else if (m_state == GameState::Menu) {
+                if (m_menu.onMainTitle() && FrontEnd::titleButtonHit(point)) openFront(FrontPage::Modes);
+                else if (m_menu.handleMouse(point, true)) beginMatch();
+            } else if (m_state == GameState::MatchOver && point.y >= 580.f && point.y <= 640.f) {
+                if (point.x >= 420.f && point.x < 640.f) advanceMatch();
+                else if (point.x >= 640.f && point.x <= 860.f) returnToMenu();
+            } else if (m_state != GameState::MatchOver && FrontEnd::titleButtonHit(point)) openPause();
+        }
+        if (m_menu.quitRequested()) m_window.close();
+    }
+}
 
-        if (key->code == sf::Keyboard::Key::M) m_sound.toggleMute();
+void Game::setDisplayMode() {
+    if (m_fullscreen != m_settings.fullscreen) {
+        m_fullscreen = m_settings.fullscreen;
+        if (m_fullscreen)
+            m_window.create(sf::VideoMode::getDesktopMode(), "KUROKEN", sf::Style::Default, sf::State::Fullscreen);
+        else
+            m_window.create(sf::VideoMode({static_cast<unsigned>(Config::WIN_W), static_cast<unsigned>(Config::WIN_H)}),
+                            "KUROKEN", sf::Style::Titlebar | sf::Style::Close, sf::State::Windowed);
+        m_window.setFramerateLimit(60);
+        m_window.setKeyRepeatEnabled(false);
+    }
+    const auto size = m_window.getSize();
+    if (!size.x || !size.y) return;
+    const float windowRatio = static_cast<float>(size.x) / static_cast<float>(size.y);
+    const float gameRatio = Config::WIN_W / Config::WIN_H;
+    float width = 1.f, height = 1.f;
+    if (windowRatio > gameRatio) width = gameRatio / windowRatio;
+    else height = windowRatio / gameRatio;
+    m_uiView.setViewport(sf::FloatRect({(1.f - width) / 2.f, (1.f - height) / 2.f}, {width, height}));
+}
 
+void Game::applySettings() {
+    m_sound.setVolumes(static_cast<float>(m_settings.music), static_cast<float>(m_settings.effects));
+    if (m_fullscreen != m_settings.fullscreen) setDisplayMode();
+}
+
+void Game::openFront(FrontPage page) {
+    m_front.push(page);
+    InputState::get().clearLatches();
+}
+
+void Game::openPause() {
+    if (!m_front.open()) openFront(FrontPage::Pause);
+}
+
+void Game::handleFrontClick(sf::Vector2f point, bool clicked) {
+    if (m_front.page() == FrontPage::Moves && point.y >= 180.f && point.y <= 218.f &&
+        point.x >= 420.f && point.x <= 860.f) {
+        m_front.setMovePlayer(point.x < 640.f ? 0 : 1); return;
+    }
+    const int row = m_front.rowAt(point);
+    if (row < 0) return;
+    m_front.select(row);
+    if (clicked) handleFrontKey(sf::Keyboard::Key::Enter);
+}
+
+void Game::handleFrontKey(sf::Keyboard::Key key) {
+    using K = sf::Keyboard::Key;
+    if (key == K::Escape || key == K::Backspace) { m_front.pop(); return; }
+    if (m_front.page() == FrontPage::Moves && (key == K::Tab || key == K::Left || key == K::Right)) {
+        m_front.setMovePlayer(m_front.movePlayer() ^ 1); return;
+    }
+    if (key == K::Up || key == K::W) { m_front.move(-1); return; }
+    if (key == K::Down || key == K::S) { m_front.move(1); return; }
+    if (m_front.page() == FrontPage::Settings && m_front.selected() < 4 &&
+        (key == K::Left || key == K::Right || key == K::A || key == K::D)) {
+        m_settings.adjust(m_front.selected(), key == K::Left || key == K::A ? -1 : 1);
+        applySettings(); m_settings.save("settings.cfg"); return;
+    }
+    if (key != K::Enter && key != K::Space && key != K::F) return;
+    const auto page = m_front.page();
+    const int row = m_front.selected();
+    if (page == FrontPage::Moves) { m_front.pop(); return; }
+    if (page == FrontPage::Settings) {
+        if (row == 4) m_front.pop();
+        else {
+            m_settings.adjust(row, 1);
+            applySettings(); m_settings.save("settings.cfg");
+        }
+        return;
+    }
+    if (page == FrontPage::Modes) {
+        if (row == 0 || row == 1) {
+            m_front.clear();
+            m_menu.startMode(row == 0 ? PlayMode::Training : PlayMode::Arcade);
+        } else if (row == 2) openFront(FrontPage::Moves);
+        else if (row == 3) openFront(FrontPage::Settings);
+        else m_front.pop();
+        return;
+    }
+    if (page == FrontPage::Pause) {
+        switch (row) {
+            case 0: m_front.pop(); break;
+            case 1: m_front.clear(); startMatch(); break;
+            case 2: openFront(FrontPage::Moves); break;
+            case 3: openFront(FrontPage::Settings); break;
+            case 4: m_controlsScreen.toggle(); break;
+            case 5: returnToMenu(); break;
+        }
+    }
+}
+
+void Game::handleKey(sf::Keyboard::Key key) {
+    using K = sf::Keyboard::Key;
+    if (key == K::F3) {
+        m_controlsScreen.toggle(); InputState::get().clearLatches(); return;
+    }
+    if (m_controlsScreen.isOpen()) {
+        m_controlsScreen.handleKey(key); InputState::get().clearLatches(); return;
+    }
+    if (m_front.open()) { handleFrontKey(key); InputState::get().clearLatches(); return; }
+    if (key == K::M) m_sound.toggleMute();
+    if (key == K::F4) {
         if (m_state == GameState::Menu) {
-            if (m_menu.handleKey(key->code)) beginMatch();
-            if (m_menu.quitRequested()) m_window.close();
+            if (m_menu.onMainTitle()) openFront(FrontPage::Modes);
+        } else if (m_state != GameState::MatchOver) openPause();
+        return;
+    }
+    if (key == K::F6) {
+        if (m_state != GameState::Menu && m_state != GameState::MatchOver) openPause();
+        openFront(FrontPage::Moves); return;
+    }
+    if (m_state == GameState::Menu) {
+        if (m_menu.handleKey(key)) beginMatch();
+        if (m_menu.quitRequested()) m_window.close();
+        return;
+    }
+    switch (key) {
+        case K::Escape:
+            if (m_state == GameState::MatchOver) returnToMenu(); else openPause();
+            break;
+        case K::F1: m_debug = !m_debug; break;
+        case K::F2: m_inputDebug = !m_inputDebug; break;
+        case K::F7:
+            if (m_mode == PlayMode::Training) {
+                startRound(); m_state = GameState::Fighting;
+            }
+            break;
+        case K::Tab:
+            if (!m_stagePaths.empty()) loadBackground((m_stageIndex + 1) % m_stagePaths.size());
+            break;
+        case K::Enter: if (m_state == GameState::MatchOver) advanceMatch(); break;
+        case K::Backspace: if (m_state == GameState::MatchOver) returnToMenu(); break;
+        default: break;
+    }
+}
+
+void Game::pollPads(float dt) {
+    using K = sf::Keyboard::Key;
+    for (int player = 0; player < 2; ++player) {
+        const int id = Controls::get().player(player).pad;
+        if (player == 1 && id == Controls::get().player(0).pad) continue;
+        const bool connected = id >= 0 && sf::Joystick::isConnected(static_cast<unsigned>(id));
+        auto axis = [&](sf::Joystick::Axis a) {
+            return connected && sf::Joystick::hasAxis(static_cast<unsigned>(id), a)
+                ? sf::Joystick::getAxisPosition(static_cast<unsigned>(id), a) : 0.f;
+        };
+        auto button = [&](unsigned b) {
+            return connected && b < sf::Joystick::getButtonCount(static_cast<unsigned>(id)) &&
+                sf::Joystick::isButtonPressed(static_cast<unsigned>(id), b);
+        };
+        const NavAction action = m_padNav[player].update(connected, axis(sf::Joystick::Axis::X),
+            axis(sf::Joystick::Axis::Y), axis(sf::Joystick::Axis::PovX),
+            Controls::POV_UP_IS_POSITIVE ? axis(sf::Joystick::Axis::PovY) : -axis(sf::Joystick::Axis::PovY),
+            button(0), button(1), button(7), dt);
+        if (action == NavAction::None || m_controlsScreen.isOpen()) continue;
+        if (action == NavAction::Pause) {
+            if (m_front.open()) handleKey(K::Escape);
+            else if (m_state != GameState::Menu && m_state != GameState::MatchOver) openPause();
+            else if (m_state == GameState::Menu && player == 0) openFront(FrontPage::Modes);
             continue;
         }
-
-        switch (key->code) {
-            case sf::Keyboard::Key::Escape:    returnToMenu(); break;
-            case sf::Keyboard::Key::F1:        m_debug = !m_debug; break;
-            case sf::Keyboard::Key::F2:        m_inputDebug = !m_inputDebug; break;
-            case sf::Keyboard::Key::Tab:
-                if (!m_stagePaths.empty()) loadBackground((m_stageIndex + 1) % m_stagePaths.size());
-                break;
-            case sf::Keyboard::Key::Enter:     if (m_state == GameState::MatchOver) startMatch(); break;
-            case sf::Keyboard::Key::Backspace: if (m_state == GameState::MatchOver) returnToMenu(); break;
+        if (m_front.open() && m_state == GameState::Menu && player != 0) continue;
+        const bool selecting = m_state == GameState::Menu && !m_front.open() &&
+                               m_menu.screen() == Menu::Screen::CharSelect;
+        if (player == 1 && !(selecting && !m_menu.setup().vsCpu)) continue;
+        if (m_state != GameState::Menu && !m_front.open() && m_state != GameState::MatchOver) continue;
+        K key = K::Unknown;
+        switch (action) {
+            case NavAction::Up: key = K::Up; break;
+            case NavAction::Down: key = K::Down; break;
+            case NavAction::Left: key = selecting && player == 0 ? K::A : K::Left; break;
+            case NavAction::Right: key = selecting && player == 0 ? K::D : K::Right; break;
+            case NavAction::Confirm: key = selecting ? (player == 0 ? K::F : K::Comma) : K::Enter; break;
+            case NavAction::Back: key = K::Escape; break;
             default: break;
         }
+        if (key != K::Unknown) handleKey(key);
     }
 }
 
@@ -150,7 +320,8 @@ void Game::createFighters(const MatchSetup& s) {
     m_cpuLevel = s.cpuLevel;
 
     std::unique_ptr<Controller> c2;
-    if (s.vsCpu) c2 = std::make_unique<CpuController>(s.cpuLevel);
+    if (s.mode == PlayMode::Training) c2 = std::make_unique<IdleController>();
+    else if (s.vsCpu) c2 = std::make_unique<CpuController>(s.cpuLevel);
     else         c2 = std::make_unique<HumanController>(1);
 
     m_p1 = std::make_unique<Fighter>(s.p1, std::make_unique<HumanController>(0), true);
@@ -164,9 +335,14 @@ void Game::createFighters(const MatchSetup& s) {
 }
 
 void Game::beginMatch() {
-    const MatchSetup s = m_menu.setup();
+    MatchSetup s = m_menu.setup();
+    m_mode = s.mode;
+    m_arcadeStep = 0;
+    m_arcadeOpponents = m_mode == PlayMode::Arcade ? arcadeOpponents(m_characters, s.p1) : std::vector<std::string>{};
+    if (!m_arcadeOpponents.empty()) s.p2 = m_arcadeOpponents.front();
+    m_activeSetup = s;
     m_roundsToWin = s.roundsToWin;
-    m_roundTime = s.roundTime;
+    m_roundTime = m_mode == PlayMode::Training ? 0.f : s.roundTime;
     createFighters(s);
     if (!m_stagePaths.empty()) {
         const std::size_t idx = s.stage >= 0
@@ -178,13 +354,26 @@ void Game::beginMatch() {
 }
 
 void Game::returnToMenu() {
+    m_front.clear();
+    m_mode = PlayMode::Standard;
     m_projectiles.clear();
     m_sparks.clear();
     m_menu.goToTitle();
     m_state = GameState::Menu;
 }
 
+void Game::advanceMatch() {
+    if (m_mode == PlayMode::Arcade && !m_arcadeOpponents.empty()) {
+        if (m_wins1 > m_wins2 && m_arcadeStep + 1 < m_arcadeOpponents.size()) ++m_arcadeStep;
+        else m_arcadeStep = 0;
+        m_activeSetup.p2 = m_arcadeOpponents[m_arcadeStep];
+        createFighters(m_activeSetup);
+    }
+    startMatch();
+}
+
 void Game::startMatch() {
+    m_hits[0] = m_hits[1] = m_blocks[0] = m_blocks[1] = 0;
     m_wins1 = m_wins2 = 0;
     m_round = 1;
     m_replay = false;
@@ -219,8 +408,9 @@ void Game::startRound() {
 }
 
 void Game::update(float dt) {
-    if (!m_window.hasFocus()) return;   
-    if (m_controlsScreen.isOpen()) return; 
+    if (!m_window.hasFocus()) return;
+    pollPads(dt);
+    if (m_controlsScreen.isOpen() || m_front.open()) return;
     m_sound.update();
 
     if (m_state == GameState::Menu) { m_menu.update(dt); return; }
@@ -316,7 +506,12 @@ void Game::update(float dt) {
             if (m_stateTimer >= 3.f) {
                 if (m_wins1 >= m_roundsToWin || m_wins2 >= m_roundsToWin) {
                     m_headline = (m_wins1 > m_wins2 ? m_p1->name() : m_p2->name()) + " WINS THE MATCH!";
-                    m_subline = "ENTER: play again    BACKSPACE: menu    ESC: menu";
+                    if (m_mode == PlayMode::Arcade && m_wins1 > m_wins2 &&
+                        m_arcadeStep + 1 == m_arcadeOpponents.size())
+                        m_headline = "ARCADE COMPLETE!";
+                    m_subline = m_mode == PlayMode::Arcade && m_wins1 > m_wins2 &&
+                                m_arcadeStep + 1 < m_arcadeOpponents.size()
+                        ? "ENTER: next opponent    ESC: menu" : "ENTER: play again    ESC: menu";
                     m_state = GameState::MatchOver;
                     m_stateTimer = 0.f;
                 } else {
@@ -356,12 +551,14 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
     spark.pos = sf::Vector2f(hitArea.position.x + hitArea.size.x / 2.f, hitArea.position.y + hitArea.size.y / 2.f);
 
     if (result == HitResult::Blocked) {
+        ++m_blocks[attackerIndex];
         combo = 0;
         spark.blocked = true;
         m_sound.play("block");
         m_hitStop = std::max(m_hitStop, Config::HIT_STOP_BLOCK);
         spawnHitBurst(spark.pos, attacker.facing(), true, false);
     } else {
+        ++m_hits[attackerIndex];
         const bool heavy = (attack.damage >= 12 || attack.knockdown);
         const bool isFireball = (&attack == &Fighter::fireballAttack());
 
@@ -505,6 +702,9 @@ void Game::separateFighters(float dt) {
 }
 
 void Game::finishRound() {
+    if (m_mode == PlayMode::Training) {
+        startRound(); m_state = GameState::Fighting; return;
+    }
     const bool dead1 = m_p1->isDead();
     const bool dead2 = m_p2->isDead();
     const bool timeUp = !dead1 && !dead2;
@@ -541,7 +741,7 @@ void Game::drawHud() {
     m_bar2.draw(m_window);
 
     text(m_p1->name(), 22, 40.f, 88.f, sf::Color::White, Align::Left);
-    text(m_p2->name() + (m_vsCpu ? " (CPU)" : ""), 22, Config::WIN_W - 40.f, 88.f, sf::Color::White, Align::Right);
+    text(m_p2->name() + (m_mode == PlayMode::Training ? " (DUMMY)" : m_vsCpu ? " (CPU)" : ""), 22, Config::WIN_W - 40.f, 88.f, sf::Color::White, Align::Right);
 
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = (i == 0) ? *m_p1 : *m_p2;
@@ -919,19 +1119,23 @@ void Game::render() {
     m_window.clear(sf::Color(30, 30, 50));
 
     if (m_state == GameState::Menu) {
-        m_window.setView(m_window.getDefaultView());
+        m_window.setView(m_uiView);
         m_menu.draw(m_window, m_font);
+        if (m_menu.onMainTitle()) FrontEnd::drawTitleButton(m_window, m_font);
+        m_front.draw(m_window, m_font, m_settings);
         if (m_controlsScreen.isOpen()) m_controlsScreen.draw(m_window, m_font);
         m_window.display();
         return;
     }
     sf::Vector2f shake(0.f, 0.f);
-    if (m_shake > 0.f) {
+    if (m_settings.screenShake && m_shake > 0.f) {
         std::uniform_real_distribution<float> d(-m_shake, m_shake);
         shake = sf::Vector2f(std::round(d(rng())), std::round(d(rng())));
     }
-    m_window.setView(sf::View(sf::Vector2f(m_camX + Config::WIN_W * 0.5f, Config::WIN_H * 0.5f) + shake,
-                              sf::Vector2f(Config::WIN_W, Config::WIN_H)));
+    sf::View worldView(sf::Vector2f(m_camX + Config::WIN_W * 0.5f, Config::WIN_H * 0.5f) + shake,
+                       sf::Vector2f(Config::WIN_W, Config::WIN_H));
+    worldView.setViewport(m_uiView.getViewport());
+    m_window.setView(worldView);
 
     if (m_background) {
         m_background->draw(m_window, m_camX);
@@ -951,7 +1155,7 @@ void Game::render() {
     drawParticles();
     drawRings();
 
-    m_window.setView(m_window.getDefaultView());
+    m_window.setView(m_uiView);
     drawHud();
 
     const float cx = Config::WIN_W / 2.f;
@@ -965,18 +1169,48 @@ void Game::render() {
             text(m_subline, 42, cx, 330.f, sf::Color::White);
             break;
         case GameState::MatchOver:
-            text(m_headline, 72, cx, 220.f, sf::Color(255, 220, 0));
-            text(m_subline, 32, cx, 330.f, sf::Color::White);
+            drawMatchResults();
             break;
         default:
             break;
     }
 
+    if (m_state == GameState::Fighting && m_mode == PlayMode::Training)
+        text("TRAINING  /  F7 reset", 20, cx, 665.f, sf::Color(255, 220, 110));
+    else if (m_state == GameState::Fighting && m_mode == PlayMode::Arcade)
+        text("ARCADE  /  MATCH " + std::to_string(m_arcadeStep + 1) + " OF " +
+             std::to_string(m_arcadeOpponents.size()), 20, cx, 665.f, sf::Color(255, 220, 110));
+    if (m_state != GameState::MatchOver) {
+        sf::RectangleShape pauseButton({310.f, 46.f});
+        pauseButton.setPosition({950.f, 666.f}); pauseButton.setFillColor(sf::Color(18, 24, 40, 220));
+        pauseButton.setOutlineColor(sf::Color(255, 194, 73)); pauseButton.setOutlineThickness(1.f);
+        m_window.draw(pauseButton);
+        text("PAUSE  /  ESC", 19, 1105.f, 677.f, sf::Color(255, 209, 105));
+    }
+    m_front.draw(m_window, m_font, m_settings);
     if (m_controlsScreen.isOpen()) {
-        m_window.setView(m_window.getDefaultView());
+        m_window.setView(m_uiView);
         m_controlsScreen.draw(m_window, m_font);
     }
     m_window.display();
+}
+
+void Game::drawMatchResults() {
+    const float cx = Config::WIN_W / 2.f;
+    sf::RectangleShape shade({Config::WIN_W, Config::WIN_H});
+    shade.setFillColor(sf::Color(5, 8, 17, 180)); m_window.draw(shade);
+    text(m_headline, 62, cx, 130.f, sf::Color(255, 220, 0));
+    text("MATCH RESULTS", 26, cx, 235.f, sf::Color(255, 205, 89));
+    text(m_p1->name() + "     |     " + m_p2->name(), 30, cx, 292.f, sf::Color::White);
+    text("Hits     " + std::to_string(m_hits[0]) + "     |     " + std::to_string(m_hits[1]),
+         25, cx, 350.f, sf::Color::White);
+    text("Blocks against     " + std::to_string(m_blocks[0]) + "     |     " + std::to_string(m_blocks[1]),
+         25, cx, 395.f, sf::Color::White);
+    text("Rounds won     " + std::to_string(m_wins1) + "     |     " + std::to_string(m_wins2),
+         25, cx, 440.f, sf::Color::White);
+    text(m_subline, 25, cx, 510.f, sf::Color(255, 220, 110));
+    text("[ CONTINUE ]", 24, 530.f, 590.f, sf::Color(255, 220, 110));
+    text("[ MENU ]", 24, 750.f, 590.f, sf::Color(255, 220, 110));
 }
 
 void Game::scanCharacters() {
