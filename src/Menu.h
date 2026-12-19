@@ -10,7 +10,10 @@
 class SoundManager;
 
 
+enum class PlayMode { Standard, Training, Arcade };
+
 struct MatchSetup {
+    PlayMode mode = PlayMode::Standard;
     bool vsCpu = false;
     int  cpuLevel = 2;         
     std::string p1, p2;        
@@ -24,11 +27,15 @@ public:
     enum class Screen { Title, CharSelect, Options, StageSelect };
 
     void setSound(SoundManager* s) { m_sound = s; }
-    void open(const std::vector<std::string>& characters, const std::vector<std::string>& stages);
+    void open(const std::vector<std::string>& characters, const std::vector<std::string>& stages,
+              const std::vector<std::string>& stagePaths);
+    void startMode(PlayMode mode);
+    bool onMainTitle() const;
+    Screen screen() const { return m_screen; }
     void goToTitle();
 
     bool handleKey(sf::Keyboard::Key key);      
-    void handleMouse(sf::Vector2f point, bool clicked);
+    bool handleMouse(sf::Vector2f point, bool clicked);
     void update(float dt);
     void draw(sf::RenderTarget& target, const sf::Font& font) const;
 
@@ -38,6 +45,7 @@ public:
 private:
     void applyTitleResult(TitleArtwork::Result result);
     void toCharSelect();
+    void finishSelection();
     void playSound(const char* name) const;
     void drawTitle(sf::RenderTarget& t, const sf::Font& f) const;
     void drawCharSelect(sf::RenderTarget& t, const sf::Font& f) const;
@@ -53,6 +61,7 @@ private:
 
     std::vector<std::string> m_characters;
     std::vector<std::string> m_stages;
+    std::map<std::string, sf::Texture> m_stagePreviews;
     std::map<std::string, Animation> m_previews;   
 
     int  m_titleCursor = 1;
