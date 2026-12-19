@@ -21,6 +21,7 @@ public:
     void playMusic();
     void update();                    // frees finished sounds - call once per frame
     void toggleMute();
+    void setVolumes(float music, float effects);
     bool muted() const { return m_muted; }
 
 private:
@@ -29,4 +30,6 @@ private:
     sf::Music m_music;
     bool m_hasMusic = false;
     bool m_muted = false;
+    float m_musicVolume = 35.f;
+    float m_effectVolume = 45.f;
 };
