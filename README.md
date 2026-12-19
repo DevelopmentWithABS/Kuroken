@@ -22,9 +22,9 @@ A 2D fighting game with animated fighters, local versus, CPU matches, training a
 - **Arcade ladder** — Play three matches against opponents selected from the roster.
 - **Training** — Practice against a stationary dummy with an unlimited timer. Press `F7` to reset positions and health.
 - **Versus and CPU** — Play locally or choose an Easy, Normal or Hard CPU opponent.
-- **Arenas** — Fight in London, Harbor Dusk, Neon Rooftop and Winter Shrine. The three new arenas feature two rows of cheering spectators and looping scenery animation.
+- **Arenas** — London, Hong Kong, Tokyo and Kyoto. The three newer arenas feature two rows of cheering spectators and looping scenery animation.
 - **Controls** — Navigate menus with keyboard, mouse or a compatible gamepad. Rebind player inputs with `F3`.
-- **Stage animation** — Harbor water and flags move, a train crosses the neon skyline, and snow blows through the shrine. The fighting floor stays fixed.
+- **Stage animation** — Hong Kong’s harbor water and flags move, a train crosses Tokyo’s neon skyline, and snow blows through the Kyoto shrine scene. The fighting floor stays fixed.
 - **Match tools** — Pause, view move lists, adjust audio and display settings, and review match results.
 
 ## Arena preview
