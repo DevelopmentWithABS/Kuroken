@@ -6,6 +6,7 @@
 #include "InputState.h"
 #include "Utils.h"
 #include "NaturalSort.h"
+#include "StageNames.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -1257,10 +1258,7 @@ void Game::scanStages() {
     m_stageNames.clear();
     for (const Entry& e : found) {
         m_stagePaths.push_back(e.path);
-        std::string upper = e.name;
-        std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        std::replace(upper.begin(), upper.end(), '_', ' ');
-        m_stageNames.push_back(upper);
+        m_stageNames.push_back(kuroken::stageDisplayName(e.name));
     }
 }
 
