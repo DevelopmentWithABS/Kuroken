@@ -23,6 +23,7 @@ public:
         return m_ready;
     }
     bool ready() const { return m_ready; }
+    bool onMain() const { return m_page == Page::Main; }
     void reset() { m_page = Page::Main; m_selected = 0; m_level = 0; m_time = 0.f; }
     void update(float dt) { m_time += dt; }
     bool move(int direction) {
