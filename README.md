@@ -30,7 +30,7 @@ A 2D fighting game with animated fighters, local versus, CPU matches, training a
 ## Arena preview
 
 <div align="center">
-<img src="docs/media/arena-preview.gif" alt="Animated preview of Harbor Dusk, Neon Rooftop and Winter Shrine artwork" width="720">
+<img src="docs/media/city-arena-preview.gif" alt="Animated arena preview of Hong Kong, Tokyo and Kyoto" width="720">
 <br><sub>Animated arena backgrounds</sub>
 </div>
 
