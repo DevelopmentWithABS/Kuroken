@@ -105,7 +105,7 @@ public:
             if (sf::Keyboard::isKeyPressed(static_cast<sf::Keyboard::Key>(i))) ++total;
         drawText(t, font, "Keys the computer sees down right now: " + std::to_string(total) +
                           "   (if you hold more keys than this, your keyboard cannot report them)", 18, W / 2.f, Config::WIN_H - 70.f, gold);
-        drawText(t, font, "Enter / Esc / Tab / F1-F5 cannot be used as game keys.", 14, W / 2.f, Config::WIN_H - 40.f, grey);
+        drawText(t, font, "Enter / Esc / Tab / F1-F7 cannot be used as game keys.", 14, W / 2.f, Config::WIN_H - 40.f, grey);
     }
 
 private:
@@ -113,7 +113,7 @@ private:
 
     static bool reserved(sf::Keyboard::Key k) {
         using K = sf::Keyboard::Key;
-        return k == K::Enter || k == K::Tab || k == K::Escape || k == K::F1 || k == K::F2 || k == K::F3 || k == K::F4 || k == K::F5;
+        return k == K::Enter || k == K::Tab || k == K::Escape || k == K::F1 || k == K::F2 || k == K::F3 || k == K::F4 || k == K::F5 || k == K::F6 || k == K::F7;
     }
 
     bool m_open = false;
