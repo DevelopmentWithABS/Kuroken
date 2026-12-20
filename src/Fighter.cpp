@@ -1,5 +1,6 @@
 #include <cctype>
 #include "Fighter.h"
+#include "FighterAtlases.h"
 #include "Config.h"
 #include "SoundManager.h"
 #include <algorithm>
@@ -196,7 +197,28 @@ void Fighter::sfx(const char* name, float pitch) const {
 
 void Fighter::loadAnimations() {
     int real = 0;
+    // Decode each atlas once. Original fighters and incomplete installations
+    // continue through the existing folder loader below.
+    if (m_style) {
+        for (const std::string_view group : fighterAtlasGroups) {
+            const std::string path = fighterAtlasPath(m_folder, group);
+            sf::Image atlas;
+            if (!atlas.loadFromFile(path)) continue;
+            for (const AnimInfo& info : kAnimTable) {
+                const FighterAtlasRow* entry = fighterAtlasFor(info.name);
+                if (!entry || entry->atlas != group) continue;
+                Animation anim(info.loop, info.frameTime);
+                const auto mode = info.anchorFirst ? Animation::AnchorMode::FirstFrame
+                                                  : Animation::AnchorMode::Median;
+                if (anim.loadFromAtlas(atlas, entry->row, mode, info.perFrameGround)) {
+                    m_anims.emplace(info.name, std::move(anim));
+                    ++real;
+                }
+            }
+        }
+    }
     for (const AnimInfo& info : kAnimTable) {
+        if (m_anims.find(info.name) != m_anims.end()) continue;
         const std::string realDir = m_folder + "/" + info.name;
         const std::string sampleDir = std::string(Config::SAMPLES_DIR) + "/" + m_name + "/" + info.name;
         Animation anim(info.loop, info.frameTime);
@@ -213,6 +235,19 @@ void Fighter::loadAnimations() {
         std::cout << "[" << m_name << "] " << info.name << ": " << anim.frameCount()
                   << " frame(s)  <-  " << source << "\n";
         m_anims.emplace(info.name, std::move(anim));
+    }
+
+    // The air attack controller expects the jump's rise and landing frames
+    // around the attack frames. Compose them for the new atlas animations.
+    if (m_style) {
+        const Animation* jump = findAnim("jump");
+        if (jump && jump->frameCount() == 10) {
+            for (const char* name : {"air_punch", "air_punch2", "air_punch3", "air_punch4",
+                                     "air_kick", "air_kick2", "air_kick3", "air_kick4"}) {
+                Animation* air = findAnim(name);
+                if (air && air->frameCount() == 10) air->addAirTransitions(*jump);
+            }
+        }
     }
 
     // One scale for ALL moves of this character, from the height of the drawn idle body
@@ -801,7 +836,7 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
 
         case State::Special:
             m_vx = 0.f;
-            if (!m_fireballSpawned && m_timer >= Config::SPECIAL_TIME * 0.4f) {
+            if (!m_fireballSpawned && m_timer >= Config::SPECIAL_TIME * (m_style ? 0.60f : 0.4f)) {
                 m_fireballSpawned = true;
                 m_fireballPending = true;
                 sfx("fireball");

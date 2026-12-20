@@ -1,6 +1,7 @@
 #include "Menu.h"
 #include "Config.h"
 #include "FighterStyles.h"
+#include "FighterAtlases.h"
 #include "SoundManager.h"
 #include "Text.h"
 #include <algorithm>
@@ -64,16 +65,7 @@ namespace {
         sprite.setPosition({x, y});
         t.draw(sprite);
     }
-    void drawContain(sf::RenderTarget& t, const sf::Texture& texture,
-                     float x, float y, float w, float h) {
-        const auto size = texture.getSize();
-        if (!size.x || !size.y) return;
-        const float scale = std::min(w / size.x, h / size.y);
-        sf::Sprite sprite(texture);
-        sprite.setScale({scale, scale});
-        sprite.setPosition({x + (w - size.x * scale) / 2.f, y + (h - size.y * scale) / 2.f});
-        t.draw(sprite);
-    }
+
 }
 
 void Menu::playSound(const char* name) const { if (m_sound) m_sound->play(name); }
@@ -101,7 +93,15 @@ void Menu::open(const std::vector<std::string>& characters, const std::vector<st
         Animation anim(true, 0.12f);
         const std::string real = std::string(Config::CHARACTERS_DIR) + "/" + name + "/idle";
         const std::string sample = std::string(Config::SAMPLES_DIR) + "/" + name + "/idle";
-        if (anim.loadFromFolder(real) || anim.loadFromFolder(sample)) m_previews.emplace(name, std::move(anim));
+        bool loaded = false;
+        if (customFighterStyle(name)) {
+            sf::Image atlas;
+            const std::string folder = std::string(Config::CHARACTERS_DIR) + "/" + name;
+            if (atlas.loadFromFile(fighterAtlasPath(folder, "locomotion")))
+                loaded = anim.loadFromAtlas(atlas, 0);
+        }
+        if (loaded || anim.loadFromFolder(real) || anim.loadFromFolder(sample))
+            m_previews.emplace(name, std::move(anim));
     }
     goToTitle();
 }
@@ -388,7 +388,7 @@ void Menu::update(float dt) {
 
 void Menu::draw(sf::RenderTarget& t, const sf::Font& f) const {
     if (m_screen == Screen::Title && m_titleArtwork.ready()) {
-        m_titleArtwork.draw(t);
+        m_titleArtwork.draw(t, f);
         if (!m_titleArtwork.onMain())
             drawText(t, f, "[ BACK ]", 19, 80.f, 665.f, sf::Color(200, 200, 220));
         return;
@@ -541,7 +541,7 @@ void Menu::drawStageSelect(sf::RenderTarget& t, const sf::Font& f) const {
         drawText(t, f, "?", 65, cx, y + h / 2.f - 46.f, kGold);
     } else if (m_stageCursor <= static_cast<int>(m_stages.size())) {
         auto it = m_stagePreviews.find(m_stages[m_stageCursor - 1]);
-        if (it != m_stagePreviews.end()) drawContain(t, it->second, x + 3.f, y + 3.f, w - 6.f, h - 6.f);
+        if (it != m_stagePreviews.end()) drawCover(t, it->second, x + 3.f, y + 3.f, w - 6.f, h - 6.f);
         else drawText(t, f, "PREVIEW UNAVAILABLE", 22, cx, y + 130.f, kMuted);
     }
     panel(t, x, y, w, h, sf::Color::Transparent, kGold, 2.f);

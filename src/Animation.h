@@ -21,7 +21,12 @@ public:
     // the drawing follows the physics (and the hurtbox) exactly.
     bool loadFromFolder(const std::string& folder, AnchorMode mode = AnchorMode::Median,
                         bool perFrameGround = false);
+    // Load one row of a 10-column, 4-row fighter atlas.
+    bool loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode mode = AnchorMode::Median,
+                       bool perFrameGround = false);
     bool loadFromGif(const std::string& file);
+    // Add the jump's rise and landing poses around an airborne attack.
+    void addAirTransitions(const Animation& jump);
 
     void reset();
     // Start from the first frame, or (reversed = true) play the SAME frames backwards: last frame -> first frame.
@@ -62,6 +67,12 @@ public:
     float drawnRight() const;
 
 private:
+    struct FrameMetrics {
+        bool valid = false;
+        float feetX = 0.f, bottom = 0.f, height = 0.f, left = 0.f, right = 0.f;
+    };
+    static FrameMetrics measureFrame(const sf::Image& img);
+    void setAnchors(const std::vector<FrameMetrics>& metrics, AnchorMode mode);
     std::size_t displayIndex() const;
     std::vector<sf::Texture> m_frames;
     std::vector<float> m_bottoms;       // lowest drawn pixel of every frame (for perFrameGround)

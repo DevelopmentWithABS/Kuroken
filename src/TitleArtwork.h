@@ -71,7 +71,7 @@ public:
         }
         return false;
     }
-    void draw(sf::RenderTarget& target) const {
+    void draw(sf::RenderTarget& target, const sf::Font& font) const {
         if (!m_ready) return;
         switch (m_page) {
             case Page::Main:
@@ -83,7 +83,10 @@ public:
                 break;
             case Page::Difficulty: drawTexture(target, m_difficulty[m_level]); break;
             case Page::Instructions: drawTexture(target, m_instructions); break;
-            case Page::Credits: drawTexture(target, m_credits); break;
+            case Page::Credits:
+                drawTexture(target, m_credits);
+                drawCredits(target, font);
+                break;
         }
         drawEmbers(target);
     }
@@ -111,6 +114,32 @@ private:
         sprite.setPosition({x * scaleX, y * scaleY});
         sprite.setScale({scaleX, scaleY});
         t.draw(sprite);
+    }
+    static void drawCredits(sf::RenderTarget& t, const sf::Font& font) {
+        // Cover the placeholder on the credits artwork, keeping the title,
+        // project label and keyboard instructions visible.
+        sf::RectangleShape panel({676.f * scaleX, 222.f * scaleY});
+        panel.setPosition({58.f * scaleX, 579.f * scaleY});
+        panel.setFillColor(sf::Color(13, 7, 7));
+        t.draw(panel);
+
+        constexpr std::array<const char*, 5> names{{
+            "Raja Abdullah Bin Shahid", "Nittin Chughani", "Musab Saeed",
+            "Taqi Tahir", "Saba Sehr"
+        }};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const float y = 585.f + 41.f * static_cast<float>(i);
+            sf::Text number(font, std::to_string(i + 1) + ".", 26);
+            number.setFillColor(sf::Color(255, 196, 93));
+            number.setScale({scaleX, scaleY});
+            number.setPosition({71.f * scaleX, y * scaleY});
+            t.draw(number);
+            sf::Text name(font, names[i], 26);
+            name.setFillColor(sf::Color(242, 222, 183));
+            name.setScale({scaleX, scaleY});
+            name.setPosition({116.f * scaleX, y * scaleY});
+            t.draw(name);
+        }
     }
     void drawEmbers(sf::RenderTarget& t) const {
         for (int i = 0; i < 24; ++i) {

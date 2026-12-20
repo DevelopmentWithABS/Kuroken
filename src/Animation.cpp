@@ -15,18 +15,7 @@
 #define STBI_ONLY_GIF
 #include "stb_image.h"
 
-namespace {
-    // Size/feet of the visible (non-transparent) part of one frame.
-    struct FrameMetrics {
-        bool  valid = false;
-        float feetX = 0.f;     // middle between the feet
-        float bottom = 0.f;    // lowest drawn pixel (ground line)
-        float height = 0.f;    // height of the drawn body
-        float left = 0.f;      // leftmost drawn pixel
-        float right = 0.f;     // right edge of the rightmost drawn pixel
-    };
-
-    FrameMetrics measureFrame(const sf::Image& img) {
+Animation::FrameMetrics Animation::measureFrame(const sf::Image& img) {
         constexpr std::uint8_t kSolid = 16;                  // alpha above this counts as "drawn"
         const unsigned w = img.getSize().x, h = img.getSize().y;
         int minX = static_cast<int>(w), maxX = -1, minY = static_cast<int>(h), maxY = -1;
@@ -56,7 +45,6 @@ namespace {
         m.right = static_cast<float>(maxX + 1);
         return m;
     }
-}
 
 Animation::Animation(bool loop, float defaultFrameTime)
     : m_loop(loop), m_defaultFrameTime(defaultFrameTime) {}
@@ -96,6 +84,12 @@ bool Animation::loadFromFolder(const std::string& folder, AnchorMode mode, bool 
         m_durations.push_back(m_defaultFrameTime);
     }
 
+    setAnchors(metrics, mode);
+    reset();
+    return !m_frames.empty();
+}
+
+void Animation::setAnchors(const std::vector<FrameMetrics>& metrics, AnchorMode mode) {
     // One anchor for the whole animation (see AnchorMode in Animation.h)
     std::vector<float> feet;
     float ground = 0.f, heightSum = 0.f;
@@ -124,8 +118,78 @@ bool Animation::loadFromFolder(const std::string& folder, AnchorMode mode, bool 
         m_bodyHeight = heightSum / static_cast<float>(feet.size());
         m_hasAnchor = true;
     }
+}
+
+bool Animation::loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode mode, bool perFrameGround) {
+    constexpr unsigned tile = 320, columns = 10, rows = 4;
+    if (row >= rows || atlas.getSize().x != tile * columns || atlas.getSize().y != tile * rows)
+        return false;
+
+    m_frames.clear(); m_durations.clear(); m_bottoms.clear();
+    m_feetX.clear(); m_left.clear(); m_right.clear();
+    m_hasAnchor = false; m_bodyHeight = 0.f;
+    m_perFrameGround = perFrameGround; m_anchorLast = false;
+
+    const std::uint8_t* pixels = atlas.getPixelsPtr();
+    if (!pixels) return false;
+    std::vector<std::uint8_t> tilePixels(static_cast<std::size_t>(tile) * tile * 4);
+    std::vector<FrameMetrics> metrics;
+    for (unsigned col = 0; col < columns; ++col) {
+        for (unsigned y = 0; y < tile; ++y) {
+            const std::size_t source = ((static_cast<std::size_t>(row) * tile + y) * tile * columns + col * tile) * 4;
+            const std::size_t dest = static_cast<std::size_t>(y) * tile * 4;
+            std::copy_n(pixels + source, tile * 4, tilePixels.data() + dest);
+        }
+        sf::Image img(sf::Vector2u(tile, tile), tilePixels.data());
+        sf::Texture tex;
+        if (!tex.loadFromImage(img)) {
+            m_frames.clear(); m_durations.clear();
+            return false;
+        }
+        metrics.push_back(measureFrame(img));
+        m_frames.push_back(std::move(tex));
+        m_durations.push_back(m_defaultFrameTime);
+    }
+    setAnchors(metrics, mode);
     reset();
     return !m_frames.empty();
+}
+
+void Animation::addAirTransitions(const Animation& jump) {
+    if (m_frames.empty() || jump.m_frames.size() < 2 ||
+        m_feetX.size() != m_frames.size() || jump.m_feetX.size() != jump.m_frames.size())
+        return;
+
+    const std::size_t split = (jump.m_frames.size() + 1) / 2;
+    std::vector<sf::Texture> frames;
+    std::vector<float> bottoms, feet, left, right, durations;
+    const std::size_t total = jump.m_frames.size() + m_frames.size();
+    frames.reserve(total);
+    auto append = [&](const Animation& source, std::size_t i) {
+        frames.push_back(source.m_frames[i]);
+        bottoms.push_back(source.m_bottoms[i]);
+        feet.push_back(source.m_feetX[i]);
+        left.push_back(source.m_left[i]);
+        right.push_back(source.m_right[i]);
+        durations.push_back(m_defaultFrameTime);
+    };
+    for (std::size_t i = 0; i < split; ++i) append(jump, i);
+    for (std::size_t i = 0; i < m_frames.size(); ++i) {
+        frames.push_back(std::move(m_frames[i]));
+        bottoms.push_back(m_bottoms[i]);
+        feet.push_back(m_feetX[i]);
+        left.push_back(m_left[i]);
+        right.push_back(m_right[i]);
+        durations.push_back(m_durations[i]);
+    }
+    for (std::size_t i = split; i < jump.m_frames.size(); ++i) append(jump, i);
+    m_frames = std::move(frames);
+    m_bottoms = std::move(bottoms); m_feetX = std::move(feet);
+    m_left = std::move(left); m_right = std::move(right);
+    m_durations = std::move(durations);
+    m_anchor = sf::Vector2f(m_feetX.front(), *std::max_element(m_bottoms.begin(), m_bottoms.end()));
+    m_hasAnchor = true; m_perFrameGround = true; m_anchorLast = false;
+    reset();
 }
 
 bool Animation::loadFromGif(const std::string& file) {
