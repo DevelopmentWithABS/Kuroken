@@ -97,8 +97,10 @@ void Menu::open(const std::vector<std::string>& characters, const std::vector<st
         if (customFighterStyle(name)) {
             sf::Image atlas;
             const std::string folder = std::string(Config::CHARACTERS_DIR) + "/" + name;
-            if (atlas.loadFromFile(fighterAtlasPath(folder, "locomotion")))
+            if (atlas.loadFromFile(fighterAtlasPath(folder, "locomotion"))) {
                 loaded = anim.loadFromAtlas(atlas, 0);
+                if (loaded && atlas.getSize().x == 320u * 19u) anim.setTotalDuration(1.2f);
+            }
         }
         if (loaded || anim.loadFromFolder(real) || anim.loadFromFolder(sample))
             m_previews.emplace(name, std::move(anim));

@@ -395,6 +395,11 @@ void Game::startRound() {
     m_projectiles.clear();
     m_sparks.clear();
     m_combo[0] = m_combo[1] = 0;
+    m_comboDamage[0] = m_comboDamage[1] = 0;
+    m_throwOwner = -1;
+    m_throwElapsed = 0.f;
+    m_trainingInputs.clear();
+    m_trainingDirection.clear();
     m_streak[0] = m_streak[1] = 0;
     m_streakTimer[0] = m_streakTimer[1] = 0.f;
     m_auraAcc[0] = m_auraAcc[1] = 0.f;
@@ -484,6 +489,20 @@ void Game::update(float dt) {
     applyFighterBounds();
     m_p1->update(dt, *m_p2, fighting);
     m_p2->update(dt, *m_p1, fighting);
+    if (fighting && m_mode == PlayMode::Training) {
+        const Input& in = m_p1->lastInput();
+        const std::string dir = in.down ? "DOWN" : in.left ? "LEFT" : in.right ? "RIGHT" : "NEUTRAL";
+        std::string entry;
+        if (dir != m_trainingDirection) { entry = dir; m_trainingDirection = dir; }
+        auto add = [&](const char* label) { if (!entry.empty()) entry += " + "; entry += label; };
+        if (in.jump) add("JUMP");
+        if (in.punch || in.special1 || in.special2 || in.specialPunch) add("P");
+        if (in.kick || in.specialKick) add("K");
+        if (!entry.empty()) {
+            m_trainingInputs.insert(m_trainingInputs.begin(), entry);
+            if (m_trainingInputs.size() > 5) m_trainingInputs.pop_back();
+        }
+    }
     separateFighters(dt);
     updateCamera(dt);
 
@@ -500,6 +519,7 @@ void Game::update(float dt) {
             break;
 
         case GameState::Fighting:
+            updateThrow(dt);
             resolveAttacks();
             updateProjectiles(dt);
             if (m_roundTime > 0.f) m_roundTimer -= dt;     
@@ -548,8 +568,9 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
         1.f + Config::STREAK_POWER_STEP * static_cast<float>(std::max(0, nextStreak - Config::STREAK_POWER_START)));
     d.damage = std::max(1, static_cast<int>(std::lround(static_cast<float>(d.damage) * power)));
 
+    const bool isFireball = (&attack == &Fighter::fireballAttack());
     const HitResult result = victim.takeHit(d, attacker.facing());
-    attacker.markHitDelivered();
+    if (!isFireball) attacker.markHitDelivered(result == HitResult::Hit);
 
     Spark spark;
     spark.pos = sf::Vector2f(hitArea.position.x + hitArea.size.x / 2.f, hitArea.position.y + hitArea.size.y / 2.f);
@@ -564,7 +585,7 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
     } else {
         ++m_hits[attackerIndex];
         const bool heavy = (attack.damage >= 12 || attack.knockdown);
-        const bool isFireball = (&attack == &Fighter::fireballAttack());
+        m_comboDamage[attackerIndex] = (combo == 1 ? 0 : m_comboDamage[attackerIndex]) + d.damage;
 
         const char* tier = (attack.damage >= 15 || attack.knockdown) ? "heavy" : (attack.damage >= 10 ? "medium" : "light");
         if (isFireball)                         m_sound.play("fireball_hit");
@@ -573,7 +594,19 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
         m_hitStop = std::max(m_hitStop, victim.isDead() ? Config::HIT_STOP_KO : Config::HIT_STOP);
         m_shake = std::max(m_shake, victim.isDead() ? Config::SHAKE_KO : (heavy ? Config::SHAKE_HEAVY : Config::SHAKE_HIT));
         if (victim.isDead()) m_sound.play("ko");
+        const std::size_t firstParticle = m_particles.size();
         spawnHitBurst(spark.pos, attacker.facing(), false, heavy);
+        if (const FighterStyle* style = customFighterStyle(attacker.name())) {
+            const sf::Color accent(style->red, style->green, style->blue);
+            for (std::size_t i = firstParticle; i < m_particles.size(); ++i)
+                m_particles[i].color = mixColor(m_particles[i].color, accent, 0.65f);
+            if (heavy || isFireball) {
+                Ring ring;
+                ring.pos = spark.pos; ring.maxAge = 0.22f;
+                ring.radius = heavy ? 85.f : 60.f; ring.thickness = 5.f; ring.color = accent;
+                m_rings.push_back(ring);
+            }
+        }
         if (victim.isDead()) {                                      
             spawnHitBurst(spark.pos, attacker.facing(), false, true);
             Ring r; r.pos = spark.pos; r.maxAge = 0.55f; r.radius = 220.f; r.thickness = 14.f; r.color = sf::Color(255, 240, 180);
@@ -592,6 +625,10 @@ void Game::applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
 }
 
 void Game::resolveAttacks() {
+    if (m_throwOwner < 0) {
+        tryThrow(*m_p1, *m_p2, 0);
+        if (m_throwOwner < 0) tryThrow(*m_p2, *m_p1, 1);
+    }
 
     const AttackData* a1 = m_p1->activeAttack();
     const AttackData* a2 = m_p2->activeAttack();
@@ -602,6 +639,42 @@ void Game::resolveAttacks() {
 
     if (area1) applyHit(*m_p1, *m_p2, 0, *a1, *area1);
     if (area2) applyHit(*m_p2, *m_p1, 1, *a2, *area2);
+}
+
+void Game::tryThrow(Fighter& attacker, Fighter& victim, int owner) {
+    const float distance = (victim.x() - attacker.x()) * attacker.facing();
+    if (!attacker.throwActive() || !victim.canBeThrown() || distance < 0.f || distance > Config::THROW_RANGE) return;
+    m_throwOwner = owner;
+    m_throwDirection = attacker.facing();
+    m_throwElapsed = 0.f;
+    m_throwStartX = victim.x();
+    attacker.confirmThrow();
+    victim.beginThrown();
+    m_sound.play("heavy_swing");
+}
+
+void Game::updateThrow(float dt) {
+    if (m_throwOwner < 0) return;
+    Fighter& attacker = m_throwOwner == 0 ? *m_p1 : *m_p2;
+    Fighter& victim = m_throwOwner == 0 ? *m_p2 : *m_p1;
+    if (attacker.state() != State::Throw || victim.state() != State::Thrown) {
+        victim.releaseThrown();
+        m_throwOwner = -1;
+        return;
+    }
+    m_throwElapsed += dt;
+    const float t = std::clamp(m_throwElapsed / Config::THROW_RELEASE_TIME, 0.f, 1.f);
+    // The victim travels over the thrower, then receives the knockdown at release.
+    const float endX = attacker.x() - m_throwDirection * Config::THROW_RANGE;
+    const float x = m_throwStartX * (1.f - t) + endX * t;
+    const float y = Config::GROUND_Y - 115.f * std::sin(t * 3.14159265f);
+    victim.placeThrown(x, y, -m_throwDirection, t);
+    if (t >= 1.f) {
+        const sf::FloatRect impact({victim.x() - 1.f, victim.y() - 1.f}, {2.f, 2.f});
+        const int owner = m_throwOwner;
+        m_throwOwner = -1;
+        applyHit(attacker, victim, owner, Fighter::throwAttack(), impact);
+    }
 }
 
 void Game::updateProjectiles(float dt) {
@@ -663,6 +736,11 @@ void Game::applyFighterBounds() {
 void Game::separateFighters(float dt) {
     const float dx = m_p2->x() - m_p1->x();
 
+    if (m_p1->state() == State::Thrown || m_p2->state() == State::Thrown) {
+        if (std::fabs(dx) > 1.f) m_sepSign = dx > 0.f ? 1.f : -1.f;
+        m_cornerTime[0] = m_cornerTime[1] = 0.f;
+        return;
+    }
 
     if (m_p1->state() == State::CrouchSlide || m_p2->state() == State::CrouchSlide) {
         if (std::fabs(dx) > 1.f) m_sepSign = (dx > 0.f) ? 1.f : -1.f;
@@ -787,16 +865,17 @@ void Game::drawHud() {
     }
 
     for (int i = 0; i < 2; ++i) {
-        if (m_streak[i] < 2) continue;
+        if (m_combo[i] < 2) continue;
         const float alpha = std::min(1.f, m_streakTimer[i] / 0.4f);
         const sf::Color col(255, 220, 0, static_cast<std::uint8_t>(255 * alpha));
         const float x = (i == 0) ? 40.f : Config::WIN_W - 40.f;
-        text(std::to_string(m_streak[i]) + " HITS!", 40, x, 160.f, col, i == 0 ? Align::Left : Align::Right);
+        text(std::to_string(m_combo[i]) + " HIT COMBO", 32, x, 160.f, col, i == 0 ? Align::Left : Align::Right);
+        text(std::to_string(m_comboDamage[i]) + " DAMAGE", 19, x, 198.f, col, i == 0 ? Align::Left : Align::Right);
         const int over = m_streak[i] - Config::STREAK_POWER_START;
         if (over > 0) {                                            
             const float power = std::min(Config::STREAK_POWER_MAX, 1.f + Config::STREAK_POWER_STEP * static_cast<float>(over));
             const std::string label = "POWER +" + std::to_string(static_cast<int>(std::lround((power - 1.f) * 100.f))) + "%";
-            text(label, 26, x, 208.f, sf::Color(255, 120, 40, static_cast<std::uint8_t>(255 * alpha)), i == 0 ? Align::Left : Align::Right);
+            text(label, 22, x, 222.f, sf::Color(255, 120, 40, static_cast<std::uint8_t>(255 * alpha)), i == 0 ? Align::Left : Align::Right);
         }
     }
 
@@ -1178,8 +1257,18 @@ void Game::render() {
             break;
     }
 
-    if (m_state == GameState::Fighting && m_mode == PlayMode::Training)
+    if (m_state == GameState::Fighting && m_mode == PlayMode::Training) {
         text("TRAINING  /  F7 reset", 20, cx, 665.f, sf::Color(255, 220, 110));
+        sf::RectangleShape panel({245.f, 185.f});
+        panel.setPosition({20.f, 265.f}); panel.setFillColor(sf::Color(15, 12, 20, 210));
+        m_window.draw(panel);
+        text("INPUT HISTORY", 17, 30.f, 270.f, sf::Color(255, 205, 89), Align::Left);
+        for (std::size_t i = 0; i < m_trainingInputs.size(); ++i)
+            text(m_trainingInputs[i], 15, 30.f, 295.f + static_cast<float>(i) * 23.f,
+                 sf::Color(235, 237, 245), Align::Left);
+        if (m_p1->comboReady())
+            text("CHAIN READY", 17, 30.f, 415.f, sf::Color(255, 205, 89), Align::Left);
+    }
     else if (m_state == GameState::Fighting && m_mode == PlayMode::Arcade)
         text("ARCADE  /  MATCH " + std::to_string(m_arcadeStep + 1) + " OF " +
              std::to_string(m_arcadeOpponents.size()), 20, cx, 665.f, sf::Color(255, 220, 110));

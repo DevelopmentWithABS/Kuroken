@@ -2,17 +2,19 @@
 #include <SFML/Graphics.hpp>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include "Animation.h"
 #include "Config.h"
 #include "FighterStyles.h"
 #include "Controller.h"
 #include "Projectile.h"
+#include "CombatRules.h"
 
 class SoundManager;
 
 enum class State { Idle, Walk, Run, Crouch, CrouchSlide, Block, Jump, Punch, Punch2, Punch3, Punch4, Kick, Kick2, Kick3, Kick4, StrongPunch, StrongKick,
-                   SpecialPunch, SpecialKick, Uppercut, Special, Hit, Knockdown, GetUp, KO, Win, TimeWin, TimeLose };
+                   SpecialPunch, SpecialKick, Uppercut, Special, Throw, Thrown, Hit, Knockdown, GetUp, KO, Win, TimeWin, TimeLose };
 enum class HitResult { Hit, Blocked };
 // Which version of a move is being performed: normal, in the air (jumping) or crouching (down held).
 enum class MoveVariant { None, Air, Crouch };
@@ -67,7 +69,18 @@ public:
     const AttackData* activeAttack() const;   // non-null only during the hit window
     sf::FloatRect attackBox() const;
     sf::FloatRect hurtbox() const;
-    void markHitDelivered() { m_hitDelivered = true; }
+    void markHitDelivered(bool confirmed) { m_hitDelivered = true; m_hitConfirmed = confirmed; }
+    std::size_t comboStep() const { return m_chain.size(); }
+    bool comboReady() const;
+    std::optional<ChainButton> nextComboButton() const;
+    const Input& lastInput() const { return m_lastInput; }
+    bool throwActive() const;
+    bool canBeThrown() const;
+    void confirmThrow() { m_throwConnected = true; }
+    void beginThrown();
+    void placeThrown(float x, float y, int facing, float progress);
+    void releaseThrown();
+    static const AttackData& throwAttack();
     void setProjectileThreat(bool t) { m_projectileThreat = t; }   // Game: an enemy fireball is flying at us
     HitResult takeHit(const AttackData& attack, int attackerFacing);
     static const AttackData& fireballAttack();
@@ -90,7 +103,7 @@ public:
     float y() const { return m_y; }
     int facing() const { return m_facing; }
     State state() const { return m_state; }
-    bool isAttacking() const { return isAttackState(m_state) || m_state == State::Special; }
+    bool isAttacking() const { return isAttackState(m_state) || m_state == State::Special || m_state == State::Throw; }
     bool isAirMove() const { return m_airMove; }   // the current attack is the AIR version
     bool isCrouchMove() const { return m_crouchMove; }   // the current attack / block is the CROUCHING version
     bool fireballReady() const { return m_fireballCd <= 0.f && m_state != State::Special; }
@@ -112,6 +125,8 @@ private:
     const AttackData& hitData() const;     // the hit of the current attack that is (or will be) active
     void setState(State s, bool restart = false, MoveVariant v = MoveVariant::None);   // v: air / crouch version of the move
     void startAttack(State s, MoveVariant v = MoveVariant::None);
+    void startGroundButton(ChainButton button);
+    bool continueChain(const Input& in);
     void startUppercut();
     void startFireball();
     void tryAirMove(const Input& in);      // jumping + attack input -> start the matching air move
@@ -148,6 +163,9 @@ private:
     float m_timer = 0.f;
     float m_hitStun = 0.3f;
     bool m_hitDelivered = false;
+    bool m_hitConfirmed = false, m_throwConnected = false;
+    CombatChain m_chain;
+    Input m_lastInput;
     int  m_hitIndex = 0;            // 2-hit moves: 0 = first hit, 1 = second hit
     bool m_walkBackward = false;    // walking away from the opponent -> walk frames play in reverse
     float m_flash = 0.f;            // > 0: draw a white flash (just got hit)

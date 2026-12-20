@@ -20,6 +20,15 @@ Input CpuController::poll(const Fighter& self, const Fighter& opp) {
     m_blockTimer -= dt;
 
     Input in;
+    if (self.comboStep() == 0) m_comboAttempt = 0;
+    if (const auto next = self.nextComboButton(); next && m_comboAttempt != self.comboStep()) {
+        m_comboAttempt = self.comboStep();
+        if (rand01() < chance(0.20f, 0.55f, 0.85f)) {
+            if (*next == ChainButton::Punch) in.punch = true;
+            else in.kick = true;
+            return in;
+        }
+    }
     const float dx = opp.x() - self.x();
     const float dist = std::fabs(dx);
     const int toward = dx >= 0.f ? 1 : -1;

@@ -47,6 +47,8 @@ private:
 
     // ---- fighting ----
     void resolveAttacks();
+    void updateThrow(float dt);
+    void tryThrow(Fighter& attacker, Fighter& victim, int owner);
     void updateProjectiles(float dt);
     void applyHit(Fighter& attacker, Fighter& victim, int attackerIndex,
                   const AttackData& attack, const sf::FloatRect& hitArea);
@@ -131,6 +133,11 @@ private:
     float m_hitStop = 0.f;                       // > 0: everything is frozen for a moment
     float m_shake = 0.f;                         // camera shake amplitude in pixels
     int   m_combo[2] = {0, 0};                   // hits in the combo each player is currently landing
+    int   m_comboDamage[2] = {0, 0};
+    int m_throwOwner = -1, m_throwDirection = 1;
+    float m_throwElapsed = 0.f, m_throwStartX = 0.f;
+    std::vector<std::string> m_trainingInputs;
+    std::string m_trainingDirection;
     int   m_streak[2] = {0, 0};                  // hit counter of each player (kept until he is hit or a gap passes)
     float m_streakTimer[2] = {0.f, 0.f};         // time left before the streak runs out
     float m_auraAcc[2] = {0.f, 0.f};             // particle spawn accumulator

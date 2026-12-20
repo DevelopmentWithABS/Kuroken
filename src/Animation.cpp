@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <unordered_map>
 #include <utility>
 
 #define STB_IMAGE_STATIC            // keep these symbols private (static SFML has its own stb_image)
@@ -80,7 +81,7 @@ bool Animation::loadFromFolder(const std::string& folder, AnchorMode mode, bool 
         sf::Texture tex;
         if (!tex.loadFromImage(img)) continue;
         metrics.push_back(measureFrame(img));
-        m_frames.push_back(std::move(tex));
+        m_frames.push_back(std::make_shared<sf::Texture>(std::move(tex)));
         m_durations.push_back(m_defaultFrameTime);
     }
 
@@ -120,9 +121,12 @@ void Animation::setAnchors(const std::vector<FrameMetrics>& metrics, AnchorMode 
     }
 }
 
-bool Animation::loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode mode, bool perFrameGround) {
-    constexpr unsigned tile = 320, columns = 10, rows = 4;
-    if (row >= rows || atlas.getSize().x != tile * columns || atlas.getSize().y != tile * rows)
+bool Animation::loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode mode, bool perFrameGround,
+                              const Animation* sharedRow) {
+    constexpr unsigned tile = 320, rows = 4;
+    const unsigned columns = atlas.getSize().x / tile;
+    if (row >= rows || (columns != 10 && columns != 19) ||
+        atlas.getSize().x != tile * columns || atlas.getSize().y != tile * rows)
         return false;
 
     m_frames.clear(); m_durations.clear(); m_bottoms.clear();
@@ -130,15 +134,40 @@ bool Animation::loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode m
     m_hasAnchor = false; m_bodyHeight = 0.f;
     m_perFrameGround = perFrameGround; m_anchorLast = false;
 
+    if (sharedRow && sharedRow->m_frames.size() == columns) {
+        m_frames = sharedRow->m_frames;
+        m_bottoms = sharedRow->m_bottoms;
+        m_feetX = sharedRow->m_feetX;
+        m_left = sharedRow->m_left;
+        m_right = sharedRow->m_right;
+        m_bodyHeight = sharedRow->m_bodyHeight;
+        m_durations.assign(columns, m_defaultFrameTime);
+        m_anchor = sharedRow->m_anchor;
+        m_hasAnchor = sharedRow->m_hasAnchor;
+        reset();
+        return true;
+    }
     const std::uint8_t* pixels = atlas.getPixelsPtr();
     if (!pixels) return false;
     std::vector<std::uint8_t> tilePixels(static_cast<std::size_t>(tile) * tile * 4);
     std::vector<FrameMetrics> metrics;
+    // Many poses hold an identical frame. Share the GPU texture for those
+    // frames while keeping their individual playback durations.
+    using CachedFrame = std::pair<std::shared_ptr<sf::Texture>, FrameMetrics>;
+    std::unordered_map<std::string, CachedFrame> frameCache;
     for (unsigned col = 0; col < columns; ++col) {
         for (unsigned y = 0; y < tile; ++y) {
             const std::size_t source = ((static_cast<std::size_t>(row) * tile + y) * tile * columns + col * tile) * 4;
             const std::size_t dest = static_cast<std::size_t>(y) * tile * 4;
             std::copy_n(pixels + source, tile * 4, tilePixels.data() + dest);
+        }
+        std::string key(reinterpret_cast<const char*>(tilePixels.data()), tilePixels.size());
+        const auto found = frameCache.find(key);
+        if (found != frameCache.end()) {
+            m_frames.push_back(found->second.first);
+            metrics.push_back(found->second.second);
+            m_durations.push_back(m_defaultFrameTime);
+            continue;
         }
         sf::Image img(sf::Vector2u(tile, tile), tilePixels.data());
         sf::Texture tex;
@@ -146,8 +175,11 @@ bool Animation::loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode m
             m_frames.clear(); m_durations.clear();
             return false;
         }
-        metrics.push_back(measureFrame(img));
-        m_frames.push_back(std::move(tex));
+        const FrameMetrics measured = measureFrame(img);
+        auto texture = std::make_shared<sf::Texture>(std::move(tex));
+        metrics.push_back(measured);
+        m_frames.push_back(texture);
+        frameCache.emplace(std::move(key), CachedFrame{texture, measured});
         m_durations.push_back(m_defaultFrameTime);
     }
     setAnchors(metrics, mode);
@@ -161,7 +193,7 @@ void Animation::addAirTransitions(const Animation& jump) {
         return;
 
     const std::size_t split = (jump.m_frames.size() + 1) / 2;
-    std::vector<sf::Texture> frames;
+    std::vector<std::shared_ptr<sf::Texture>> frames;
     std::vector<float> bottoms, feet, left, right, durations;
     const std::size_t total = jump.m_frames.size() + m_frames.size();
     frames.reserve(total);
@@ -214,7 +246,7 @@ bool Animation::loadFromGif(const std::string& file) {
                       data + static_cast<std::size_t>(i) * w * h * 4);
         sf::Texture tex;
         if (!tex.loadFromImage(img)) break;
-        m_frames.push_back(std::move(tex));
+        m_frames.push_back(std::make_shared<sf::Texture>(std::move(tex)));
         const float d = (delays && delays[i] > 0) ? delays[i] / 1000.f : m_defaultFrameTime;
         m_durations.push_back(std::max(d, 0.02f));
     }
@@ -302,19 +334,19 @@ std::size_t Animation::displayIndex() const {
 
 const sf::Texture* Animation::currentTexture() const {
     if (m_frames.empty()) return nullptr;
-    return &m_frames[displayIndex()];
+    return m_frames[displayIndex()].get();
 }
 
 const sf::Texture* Animation::textureAtTime(float seconds) const {
     if (m_frames.empty()) return nullptr;
     const float total = totalDuration();
-    if (total <= 0.f) return &m_frames[0];
+    if (total <= 0.f) return m_frames[0].get();
     float t = std::fmod(seconds, total);
     for (std::size_t i = 0; i < m_frames.size(); ++i) {
-        if (t < m_durations[i]) return &m_frames[i];
+        if (t < m_durations[i]) return m_frames[i].get();
         t -= m_durations[i];
     }
-    return &m_frames.back();
+    return m_frames.back().get();
 }
 
 float Animation::footShiftX() const {

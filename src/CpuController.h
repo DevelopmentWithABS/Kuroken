@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <random>
 #include "Controller.h"
 #include <SFML/System.hpp>
@@ -27,4 +28,5 @@ private:
     bool m_reactionRolled = false;
     bool m_planRun = false;
     bool m_airRolled = false;    // already decided about an air attack during this jump
+    std::size_t m_comboAttempt = 0;
 };

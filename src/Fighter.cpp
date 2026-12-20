@@ -55,6 +55,8 @@ namespace {
         {"uppercut", false, 0.06f, true,  false},
         {"special",  false, 0.06f, true, false},   // fireball cast
         {"fireball", true,  0.06f, false, false},   // the flying fireball itself
+        {"throw",   false, 0.06f, true,  false},
+        {"thrown",  false, 0.06f, false, true},
 
         // ---- AIR versions (a move started while jumping). Missing art -> the ground move is shown instead.
         // Like "jump": anchored on the first frame, every frame stands on its own lowest pixel (physics moves
@@ -204,13 +206,19 @@ void Fighter::loadAnimations() {
             const std::string path = fighterAtlasPath(m_folder, group);
             sf::Image atlas;
             if (!atlas.loadFromFile(path)) continue;
+            std::map<unsigned, Animation> rowCache;
             for (const AnimInfo& info : kAnimTable) {
                 const FighterAtlasRow* entry = fighterAtlasFor(info.name);
                 if (!entry || entry->atlas != group) continue;
-                Animation anim(info.loop, info.frameTime);
+                // Preserve the original cycle duration when an interpolated atlas is installed.
+                const float frameScale = atlas.getSize().x == 320u * 19u ? 10.f / 19.f : 1.f;
+                Animation anim(info.loop, info.frameTime * frameScale);
                 const auto mode = info.anchorFirst ? Animation::AnchorMode::FirstFrame
                                                   : Animation::AnchorMode::Median;
-                if (anim.loadFromAtlas(atlas, entry->row, mode, info.perFrameGround)) {
+                auto cached = rowCache.find(entry->row);
+                const Animation* shared = cached == rowCache.end() ? nullptr : &cached->second;
+                if (anim.loadFromAtlas(atlas, entry->row, mode, info.perFrameGround, shared)) {
+                    if (!shared) rowCache.emplace(entry->row, anim);
                     m_anims.emplace(info.name, std::move(anim));
                     ++real;
                 }
@@ -241,11 +249,11 @@ void Fighter::loadAnimations() {
     // around the attack frames. Compose them for the new atlas animations.
     if (m_style) {
         const Animation* jump = findAnim("jump");
-        if (jump && jump->frameCount() == 10) {
+        if (jump && jump->frameCount() >= 2) {
             for (const char* name : {"air_punch", "air_punch2", "air_punch3", "air_punch4",
                                      "air_kick", "air_kick2", "air_kick3", "air_kick4"}) {
                 Animation* air = findAnim(name);
-                if (air && air->frameCount() == 10) air->addAirTransitions(*jump);
+                if (air && air->frameCount() == jump->frameCount()) air->addAirTransitions(*jump);
             }
         }
     }
@@ -353,6 +361,8 @@ std::string Fighter::baseAnimName() const {
         case State::StrongKick:  return "strong_kick";
         case State::SpecialPunch: return "special_punch";
         case State::SpecialKick:  return "special_kick";
+        case State::Throw:        return "throw";
+        case State::Thrown:       return "thrown";
         case State::Knockdown:   return "ko";          // same art as the KO fall
         case State::GetUp:       return "getup";
         case State::TimeWin:     return "timeup_win";
@@ -385,6 +395,8 @@ const Animation* Fighter::currentAnim() const {
     if (!a && m_state == State::Jump) a = findAnim("jump");   // no forward / back jump art: the normal jump
     if (!a) {
         switch (m_state) {
+            case State::Throw:    a = findAnim("special_punch"); break;
+            case State::Thrown:   a = findAnim("ko"); break;
             case State::Run:      a = findAnim("walk"); break;
             case State::Knockdown:
             case State::TimeLose: a = findAnim("ko"); break;
@@ -432,6 +444,9 @@ void Fighter::setState(State s, bool restart, MoveVariant v) {
     const std::size_t prevCount = prevAnim ? prevAnim->frameCount() : 0;
 
     m_state = s;
+    const bool chainMove = s == State::Punch || s == State::Punch2 || s == State::Punch3 || s == State::Punch4 ||
+                           s == State::Kick || s == State::Kick2 || s == State::Kick3 || s == State::Kick4;
+    if (!chainMove || v != MoveVariant::None) m_chain.clear();
     m_airMove = (v == MoveVariant::Air);        // only attacks (and the crouch block) have variants;
     m_crouchMove = (v == MoveVariant::Crouch);  // every other state clears them
     m_airSync = false;
@@ -449,6 +464,8 @@ void Fighter::setState(State s, bool restart, MoveVariant v) {
 
     m_timer = 0.f;
     m_hitDelivered = false;
+    m_hitConfirmed = false;
+    m_throwConnected = false;
     m_hitIndex = 0;
     m_crouchLock = 0.f;
     if (s == State::Crouch) {                   // the crouch animation always plays to the end (see m_crouchLock)
@@ -471,6 +488,7 @@ void Fighter::setState(State s, bool restart, MoveVariant v) {
     else if (isAttackState(s)) a->setTotalDuration(moveData().duration);
     else if (s == State::CrouchSlide) a->setTotalDuration(Config::CROUCH_SLIDE_TIME);
     else if (s == State::Special) a->setTotalDuration(Config::SPECIAL_TIME);
+    else if (s == State::Throw) a->setTotalDuration(Config::THROW_TIME);
     else if (s == State::Knockdown) a->setTotalDuration(KNOCKDOWN_TIME);
     else if (s == State::GetUp) a->setTotalDuration(GETUP_TIME);
     else if (s == State::Hit) a->setTotalDuration(m_hitStun);
@@ -489,6 +507,85 @@ void Fighter::startAttack(State s, MoveVariant v) {
     const bool kickType = isKickState(s);
     const bool strong = (s == State::StrongPunch || s == State::StrongKick || s == State::SpecialPunch || s == State::SpecialKick);
     sfx(strong ? "heavy_swing" : (kickType ? "kick_swing" : "punch_swing"));
+}
+
+void Fighter::startGroundButton(ChainButton button) {
+    if (m_style) {
+        m_chain.begin(button);
+        startAttack(button == ChainButton::Punch ? State::Punch : State::Kick);
+    } else if (button == ChainButton::Punch) {
+        static const State punches[] = {State::Punch, State::Punch2, State::Punch3, State::Punch4};
+        startAttack(punches[punchStep()]);
+        m_punchIdx = (m_punchIdx + 1) % 4;
+    } else {
+        static const State kicks[] = {State::Kick, State::Kick2, State::Kick3, State::Kick4};
+        startAttack(kicks[kickStep()]);
+        m_kickIdx = (m_kickIdx + 1) % 4;
+    }
+}
+
+bool Fighter::comboReady() const {
+    return m_style && m_chain.size() > 0 && m_chain.size() < 4 && !m_airMove && !m_crouchMove &&
+           CombatChain::cancelWindow(attackProgress(), m_hitConfirmed);
+}
+
+std::optional<ChainButton> Fighter::nextComboButton() const {
+    if (!comboReady()) return std::nullopt;
+    for (const auto button : {ChainButton::Punch, ChainButton::Kick})
+        if (m_chain.accepts(m_style->name, button)) return button;
+    return std::nullopt;
+}
+
+bool Fighter::continueChain(const Input& in) {
+    if (!comboReady() || in.special1 || in.special2 || in.specialPunch || in.specialKick) return false;
+    std::optional<ChainButton> button;
+    if (in.punch && m_chain.accepts(m_style->name, ChainButton::Punch)) button = ChainButton::Punch;
+    else if (in.kick && m_chain.accepts(m_style->name, ChainButton::Kick)) button = ChainButton::Kick;
+    if (!button || !m_chain.append(m_style->name, *button)) return false;
+    static const State punches[] = {State::Punch, State::Punch2, State::Punch3, State::Punch4};
+    static const State kicks[] = {State::Kick, State::Kick2, State::Kick3, State::Kick4};
+    startAttack((*button == ChainButton::Punch ? punches : kicks)[m_chain.size() - 1]);
+    return true;
+}
+
+bool Fighter::throwActive() const {
+    return m_state == State::Throw && !m_throwConnected &&
+           m_timer >= Config::THROW_GRAB_START && m_timer <= Config::THROW_GRAB_END;
+}
+
+bool Fighter::canBeThrown() const {
+    return m_y >= Config::GROUND_Y && m_state != State::Thrown && m_state != State::Throw &&
+           m_state != State::Hit && m_state != State::Knockdown && m_state != State::GetUp &&
+           m_state != State::KO && m_state != State::Win && m_state != State::TimeWin && m_state != State::TimeLose;
+}
+
+void Fighter::beginThrown() {
+    setState(State::Thrown, true);
+    m_vx = m_vy = 0.f;
+}
+
+void Fighter::placeThrown(float x, float y, int facing, float progress) {
+    if (m_state != State::Thrown) return;
+    m_x = std::clamp(x, m_minX, std::max(m_minX, m_maxX));
+    m_y = std::min(y, Config::GROUND_Y);
+    m_vx = m_vy = 0.f;
+    m_facing = facing;
+    if (Animation* a = currentAnim(); a && a->frameCount()) {
+        const float t = std::clamp(progress, 0.f, 1.f);
+        a->setFrame(static_cast<std::size_t>(t * static_cast<float>(a->frameCount() - 1)));
+    }
+}
+
+void Fighter::releaseThrown() {
+    if (m_state != State::Thrown) return;
+    setState(State::Idle, true);
+    m_y = Config::GROUND_Y;
+    m_vx = m_vy = 0.f;
+}
+
+const AttackData& Fighter::throwAttack() {
+    static const AttackData data{16, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 340.f, 0.f, -430.f, true, true, nullptr};
+    return data;
 }
 
 void Fighter::startUppercut() {
@@ -544,7 +641,8 @@ void Fighter::setupAirSync(std::size_t prevJumpFrame, std::size_t jumpFrames) {
     m_syncA = n - jumpFrames;
     const std::size_t start = std::min(prevJumpFrame, rise);   // already falling: the attack frames start at once
     m_syncStart = (start >= rise) ? 0 : start;
-    m_syncRiseTime = static_cast<float>(rise - start) * Config::AIR_RISE_FRAME_TIME;
+    m_syncRiseTime = static_cast<float>(rise - start) * Config::AIR_RISE_FRAME_TIME *
+                     (10.f / static_cast<float>(jumpFrames));
     m_airSync = true;
 }
 
@@ -553,9 +651,11 @@ std::size_t Fighter::airSyncFrame() const {
     const float D = std::max(0.001f, moveData().duration);
     std::size_t idx;
     if (m_syncLanding) {                                                 // landing frames, on the floor
-        idx = R + A + static_cast<std::size_t>(m_syncLandT / Config::AIR_LAND_FRAME_TIME);
+        const float frameTime = Config::AIR_LAND_FRAME_TIME * (10.f / static_cast<float>(J));
+        idx = R + A + static_cast<std::size_t>(m_syncLandT / frameTime);
     } else if (m_timer < m_syncRiseTime) {                               // the rest of the rise frames
-        idx = std::min(R - 1, m_syncStart + static_cast<std::size_t>(m_timer / Config::AIR_RISE_FRAME_TIME));
+        const float frameTime = Config::AIR_RISE_FRAME_TIME * (10.f / static_cast<float>(J));
+        idx = std::min(R - 1, m_syncStart + static_cast<std::size_t>(m_timer / frameTime));
     } else if (m_timer < m_syncRiseTime + D) {                           // the attack frames
         const float f = (m_timer - m_syncRiseTime) / D;
         idx = R + std::min(A - 1, static_cast<std::size_t>(f * static_cast<float>(A)));
@@ -575,7 +675,8 @@ std::size_t Fighter::airSyncFrame() const {
 // Now the press is remembered for INPUT_BUFFER_TIME and used as soon as the fighter can act.
 void Fighter::bufferPresses(const Input& in) {
     const bool now[kBufN] = {in.punch, in.kick, in.jump, in.special1, in.special2, in.specialPunch, in.specialKick};
-    for (int i = 0; i < kBufN; ++i) if (now[i]) m_buf[i] = Config::INPUT_BUFFER_TIME;
+    const float time = m_style && m_chain.size() ? Config::COMBO_BUFFER_TIME : Config::INPUT_BUFFER_TIME;
+    for (int i = 0; i < kBufN; ++i) if (now[i]) m_buf[i] = time;
 }
 
 void Fighter::applyBuffered(Input& in) {
@@ -665,6 +766,7 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
 
     Input in;
     if (inputEnabled) in = m_controller->poll(*this, opponent);
+    m_lastInput = in;
     for (float& b : m_buf) if (b > 0.f) b -= dt;               // remembered presses get older
     {
         const bool stunned = (m_state == State::Hit || m_state == State::Knockdown || m_state == State::GetUp ||
@@ -711,6 +813,10 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
                 if (in.block) {
                     setState(State::Block, false, in.down ? MoveVariant::Crouch : MoveVariant::None);   // down + block = crouch block
                     m_vx = 0.f;
+                } else if (holdingForward && !in.down && in.punch && in.kick) {
+                    setState(State::Throw, true);
+                    m_vx = 0.f;
+                    clearBuffer();
                 } else if (in.special2 && uppercutReady()) {
                     startUppercut();
                 } else if (in.special1 && fireballReady()) {
@@ -726,15 +832,11 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
                 } else if (in.punch && holdingForward) {                // forward + punch = strong punch
                     startAttack(State::StrongPunch);
                 } else if (in.punch || in.special1 || in.special2) {   // special on cooldown -> plain punch
-                    static const State punches[4] = {State::Punch, State::Punch2, State::Punch3, State::Punch4};
-                    startAttack(punches[punchStep()]);                       // punch 1, 2, 3, 4, 1 ...
-                    m_punchIdx = (m_punchIdx + 1) % 4;
+                    startGroundButton(ChainButton::Punch);
                 } else if (in.kick && holdingForward) {                 // forward + kick = strong kick
                     startAttack(State::StrongKick);
                 } else if (in.kick) {
-                    static const State kicks[4] = {State::Kick, State::Kick2, State::Kick3, State::Kick4};
-                    startAttack(kicks[kickStep()]);                          // kick 1, 2, 3, 4, 1 ...
-                    m_kickIdx = (m_kickIdx + 1) % 4;
+                    startGroundButton(ChainButton::Kick);
                 } else if (in.jump && !in.down && !crouchLocked) {                       // crouch has priority: no jump while down is held
                     m_jumpDir = (dir == 0) ? 0 : (dir == m_facing ? 1 : -1);   // picks jump / jump_forward / jump_back art
                     setState(State::Jump);
@@ -820,18 +922,33 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
         case State::Uppercut:
             if (const AttackData& base = moveData(); base.second) {   // 2-hit move: 2nd window opens -> hit again
                 const int idx = (attackProgress() >= base.second->activeStart) ? 1 : 0;
-                if (idx != m_hitIndex) { m_hitIndex = idx; m_hitDelivered = false; }
+                if (idx != m_hitIndex) { m_hitIndex = idx; m_hitDelivered = false; m_hitConfirmed = false; }
             }
             if (m_airMove && m_airSync) {
                 // synced air art: the move has no end of its own - the fighter stays in it until he lands (see physics below)
             } else if (m_timer >= moveData().duration) {
                 finishMove();
+            } else if (continueChain(in)) {
+                // The next numbered animation starts only after a clean hit.
+            } else if (m_style && m_chain.size() && !m_airMove && !m_crouchMove &&
+                       CombatChain::cancelWindow(attackProgress(), m_hitConfirmed) &&
+                       specialReady() && (in.specialPunch || in.specialKick)) {
+                // A confirmed ground attack can finish with a charged special.
+                startAttack(in.specialPunch ? State::SpecialPunch : State::SpecialKick);
             } else if (m_hitDelivered && !m_airMove && m_state != State::Uppercut &&
                        m_state != State::SpecialPunch && m_state != State::SpecialKick) {
                 // Cancel: a punch or kick that has hit can be cancelled into a special -> combos
                 if (in.special2 && uppercutReady())      startUppercut();
                 else if (in.special1 && fireballReady()) startFireball();
             }
+            break;
+
+        case State::Throw:
+            m_vx = 0.f;
+            if (m_timer >= Config::THROW_TIME) setState(State::Idle);
+            break;
+        case State::Thrown:
+            m_vx = m_vy = 0.f;   // the match coordinates the shared throw arc
             break;
 
         case State::Special:
@@ -878,6 +995,9 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
             break;
     }
 
+    // The match places the thrown fighter and selects their pose.
+    if (m_state == State::Thrown) return;
+
     // physics
     m_vy += Config::GRAVITY * dt;
     m_y += m_vy * dt;
@@ -897,7 +1017,8 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
                 }
             } else {
                 m_syncLandT += dt;
-                if (m_syncLandT >= static_cast<float>(m_syncJ - m_syncR) * Config::AIR_LAND_FRAME_TIME) setState(State::Idle);
+                if (m_syncLandT >= static_cast<float>(m_syncJ - m_syncR) * Config::AIR_LAND_FRAME_TIME *
+                                   (10.f / static_cast<float>(m_syncJ))) setState(State::Idle);
             }
         }
         else if (m_airMove) { setState(State::Idle); m_vx = 0.f; }   // landed during an air move: it ends
@@ -916,7 +1037,7 @@ void Fighter::update(float dt, const Fighter& opponent, bool inputEnabled) {
 
 sf::FloatRect Fighter::hurtbox() const {
     // lying on the floor / getting up: nothing to hit (no hit while down)
-    if (m_state == State::Knockdown || m_state == State::GetUp)
+    if (m_state == State::Knockdown || m_state == State::GetUp || m_state == State::Thrown)
         return sf::FloatRect(sf::Vector2f(m_x, m_y), sf::Vector2f(0.f, 0.f));
     const float half = Config::BODY_WIDTH * 0.5f;
     const float h = Config::FIGHTER_HEIGHT * ((m_state == State::Crouch || m_state == State::CrouchSlide || m_crouchMove) ? Config::CROUCH_HEIGHT : 1.f);

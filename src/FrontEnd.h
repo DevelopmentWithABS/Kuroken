@@ -78,10 +78,15 @@ public:
                 "Crouch  " + down + "     Run  double-tap forward",
                 "Fireball  down, forward + punch",
                 "Uppercut  forward, down, forward + punch",
-                "Special  double forward + punch or kick"
+                "Special  double forward + punch or kick",
+                "Throw  forward + punch + kick (close range)",
+                "P = punch, K = kick  /  link on a clean hit",
+                "Akari  P P K P  /  K K P K",
+                "Shion  P K P K  /  K P P K",
+                "Raizo  P K K P  /  K P K P"
             };
-            for (int i = 0; i < 6; ++i) drawText(t, f, rows[i], 22, 640.f, 225.f + i * 46.f, white);
-            drawText(t, f, "[ BACK ]", 24, 640.f, 552.f, gold);
+            for (int i = 0; i < 11; ++i) drawText(t, f, rows[i], 19, 640.f, 225.f + i * 29.f, white);
+            drawText(t, f, "[ BACK ]", 24, 640.f, 572.f, gold);
             return;
         }
         std::vector<std::string> labels;

@@ -3,16 +3,16 @@
 #include <string>
 #include <string_view>
 
-// Each atlas has four rows of ten 320 x 320 frames.
+// Each atlas has four rows of 320 x 320 frames (10 or 19 columns).
 struct FighterAtlasRow {
     std::string_view move;
     std::string_view atlas;
     unsigned row;
 };
 
-inline constexpr std::array<std::string_view, 10> fighterAtlasGroups{{
+inline constexpr std::array<std::string_view, 11> fighterAtlasGroups{{
     "locomotion", "punch", "kick", "special", "air",
-    "low", "reaction", "finish", "aircombo", "variants"
+    "low", "reaction", "finish", "aircombo", "variants", "throws"
 }};
 
 inline constexpr FighterAtlasRow fighterAtlasRows[] = {
@@ -36,7 +36,8 @@ inline constexpr FighterAtlasRow fighterAtlasRows[] = {
     {"getup", "reaction", 2}, {"block", "reaction", 3},
     {"strong_punch", "finish", 0}, {"strong_kick", "finish", 1},
     {"crouch_forward", "finish", 2}, {"win", "finish", 3},
-    {"timeup_win", "finish", 3}, {"timeup_lose", "reaction", 1}
+    {"timeup_win", "finish", 3}, {"timeup_lose", "reaction", 1},
+    {"throw", "throws", 0}, {"thrown", "throws", 1}
 };
 
 inline const FighterAtlasRow* fighterAtlasFor(std::string_view move) {

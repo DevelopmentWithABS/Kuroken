@@ -81,6 +81,12 @@ namespace Config {
 
     constexpr float FIREBALL_FORWARD_WINDOW = 0.15f;   // down held: forward must be pressed this close to the punch to be a fireball
     constexpr float INPUT_BUFFER_TIME = 0.12f;   // a key press that comes too early (fighter busy / game frozen) is kept this long
+    constexpr float COMBO_BUFFER_TIME = 0.16f;
+    constexpr float THROW_TIME = 0.72f;
+    constexpr float THROW_GRAB_START = 0.12f;
+    constexpr float THROW_GRAB_END = 0.30f;
+    constexpr float THROW_RELEASE_TIME = 0.32f;
+    constexpr float THROW_RANGE = 135.f;
 
     // ---- air moves (attacking while jumping) ----
     // Punch / kick pressed while jumping = the AIR punch 1-4 / kick 1-4 (whatever direction is held).

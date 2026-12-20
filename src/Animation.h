@@ -1,5 +1,6 @@
 #pragma once
 #include <SFML/Graphics.hpp>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,9 +22,9 @@ public:
     // the drawing follows the physics (and the hurtbox) exactly.
     bool loadFromFolder(const std::string& folder, AnchorMode mode = AnchorMode::Median,
                         bool perFrameGround = false);
-    // Load one row of a 10-column, 4-row fighter atlas.
+    // Load one row of a 10- or 19-column, 4-row fighter atlas.
     bool loadFromAtlas(const sf::Image& atlas, unsigned row, AnchorMode mode = AnchorMode::Median,
-                       bool perFrameGround = false);
+                       bool perFrameGround = false, const Animation* sharedRow = nullptr);
     bool loadFromGif(const std::string& file);
     // Add the jump's rise and landing poses around an airborne attack.
     void addAirTransitions(const Animation& jump);
@@ -74,7 +75,7 @@ private:
     static FrameMetrics measureFrame(const sf::Image& img);
     void setAnchors(const std::vector<FrameMetrics>& metrics, AnchorMode mode);
     std::size_t displayIndex() const;
-    std::vector<sf::Texture> m_frames;
+    std::vector<std::shared_ptr<sf::Texture>> m_frames;
     std::vector<float> m_bottoms;       // lowest drawn pixel of every frame (for perFrameGround)
     std::vector<float> m_feetX;         // middle between the feet of every frame (for footShiftX)
     std::vector<float> m_left, m_right; // drawn left / right edge of every frame
